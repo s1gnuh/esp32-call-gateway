@@ -2,13 +2,14 @@
 import { ESPLoader, Transport } from 'esptool-js';
 
 const HOLD_BOOT = 'Hãy nhấn giữ nút BOOT (hoặc IO0) trên ESP32 và tiếp tục giữ. App đang tự thử lại…';
-const NO_BOOTLOADER = 'ESP32 không vào được chế độ nạp. Bấm "Nạp firmware" lần nữa và nhấn giữ nút BOOT cho đến khi thanh tiến trình chạy.';
+const NO_BOOTLOADER = 'ESP32 không vào được chế độ nạp. Bấm "Nạp bản mới nhất" lần nữa và nhấn giữ nút BOOT cho đến khi thanh tiến trình chạy.';
 const WAIT_FOR_BOOT = 90_000;
 
-// Loaded when the page opens, so that installing does not depend on the server.
+// Fetches the newest published firmware, never a cached one.
 export async function loadFirmware() {
+  const now = Date.now();
   const get = async (path) => {
-    const res = await fetch(`firmware/${path}?v=${APP_VERSION}`);
+    const res = await fetch(`firmware/${path}?t=${now}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`firmware/${path}: HTTP ${res.status}`);
     return res;
   };

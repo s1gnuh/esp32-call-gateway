@@ -5,7 +5,7 @@ Record phone calls from an iPhone on a computer. The ESP32 acts as a Bluetooth h
 **App: https://s1gnuh.github.io/esp32-call-gateway/** (Chrome or Edge on a computer)
 
 1. Plug in an original ESP32 (such as WROOM-32; the S3 and C3 have no Bluetooth Classic) and click **Chọn cổng USB**.
-2. If the board does not have the firmware yet, a **Nạp firmware** section appears. Click its button and hold BOOT until the progress bar moves. This is needed once per board.
+2. If the board does not have the firmware yet, click **Nạp bản mới nhất** instead and hold BOOT until the progress bar moves. This is needed once per board.
 3. Open Settings > Bluetooth on the iPhone and pick it in the **Điện thoại** list. Paired phones stay in the list: click one to switch to it.
 
 Recordings stay in the browser. Tell the other person that the call is being recorded.

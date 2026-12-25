@@ -99,13 +99,15 @@ try {
   if (!hosted) await until(() => !document.getElementById('install-driver').hidden);
   await until(() => document.getElementById('summary').textContent === 'Chưa kết nối ESP32.'); // started, nothing moves any more
   await shot('1-driver');
-  await page.click('#connect');
+  // The firmware button connects by itself, and leaves a board alone that has the newest firmware.
+  assert.ok((await text('firmware-text')).includes(`bản mới nhất (${FW})`));
+  await page.click('#flash');
   await until((fw) => document.getElementById('usb-text').textContent.includes(`firmware ${fw}`), FW);
   assert.equal(await page.evaluate(() => fake.baud), 921600);
   await until(() => document.getElementById('mic').options.length > 1);
 
   // The firmware section is there only for a board that needs it.
-  assert.equal(await page.$eval('#firmware-panel', (e) => e.hidden), true);
+  await until(() => document.getElementById('firmware-panel').hidden);
   await page.evaluate(() => fake.set({ bonds: undefined, fw: '0.2.0' }));
   await until(() => !document.getElementById('firmware-panel').hidden);
   await shot('13-old-firmware');

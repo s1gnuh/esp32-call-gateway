@@ -15,7 +15,7 @@ let noFirmware = false;
 let usb = null; // what the local helper sees on USB; null when it is not running
 let muted = false;
 let recorder = null;
-let firmware = null; // the images that came with this app
+let firmware = null; // the newest published images, as of when the page opened or the last install
 let manualRecord = null; // true or false once the user has pressed the record button in this call
 let callStarted = 0;
 let upsampler = new Upsampler();
@@ -470,7 +470,8 @@ function render() {
 
   // USB and driver
   const canPick = Boolean(ready && status.bonds); // firmware 0.3.0 and later
-  const needsFirmware = open && (noFirmware || (ready && !canPick));
+  const outdated = Boolean(ready && firmware && status.fw !== firmware.version);
+  const needsFirmware = open && (noFirmware || outdated || (ready && !canPick));
   const missing = usb?.find((d) => !d.driver);
   $('usb-text').textContent = ready ? `Đã kết nối qua ${USB_CHIPS[gateway.port?.getInfo().usbVendorId] ?? 'USB'}, firmware ${status.fw}.`
     : open ? `Đã kết nối qua ${USB_CHIPS[gateway.port?.getInfo().usbVendorId] ?? 'USB'}.`
@@ -484,11 +485,15 @@ function render() {
   show('install-driver', !open && missing?.canInstall);
   show('connect', !open);
 
-  // Firmware: only for a board that does not have it yet, or has one without the phone list
-  show('firmware-panel', needsFirmware || busy === 'flash');
+  // Firmware: offered until a board that has the newest one is connected
+  const newest = firmware ? ` (${firmware.version})` : '';
+  show('firmware-panel', !open || needsFirmware || busy === 'flash');
   if (busy !== 'flash') {
-    $('firmware-text').textContent = `${ready ? `ESP32 đang chạy bản ${status.fw}, chưa có danh sách điện thoại.` : 'ESP32 này chưa có firmware của app.'} Bấm nút bên dưới để nạp, mất khoảng một phút và chỉ cần làm một lần. Việc nạp sẽ thay chương trình đang có trên ESP32.`;
+    $('firmware-text').textContent = !open ? `ESP32 chưa có firmware? Cắm vào máy tính rồi bấm nút dưới đây, app tự nạp bản mới nhất${newest}. Mỗi ESP32 chỉ cần nạp một lần.`
+      : ready ? `ESP32 đang chạy bản ${status.fw}, đã có bản mới${newest}.`
+      : `ESP32 này chưa có firmware của app. Bấm nút dưới đây để nạp bản mới nhất${newest}, mất khoảng một phút. Việc nạp sẽ thay chương trình đang có trên ESP32.`;
   }
+  $('flash').classList.toggle('primary', needsFirmware);
   $('flash').disabled = Boolean(busy) || inCall;
 
   // Phones
@@ -508,7 +513,7 @@ function render() {
       : linking ? (status.bonds.includes(status.phone) ? `Đang chuyển sang ${name}…` : `Đang gửi yêu cầu ghép đôi tới ${name}…`)
       : inCall && found > 1 ? 'Kết thúc cuộc gọi rồi mới chuyển máy được.'
       : phone ? `${name} đã kết nối.${status.battery >= 0 ? ` Pin khoảng ${status.battery * 20}%.` : ''}${found > 1 ? ' Bấm vào máy khác để chuyển.' : ''}`
-      : !canPick ? 'Nạp firmware ở trên để chọn điện thoại ngay tại đây.'
+      : !canPick ? 'Nạp firmware ở bên dưới để chọn điện thoại ngay tại đây.'
       : found ? 'Bấm vào máy muốn kết nối. Máy chưa ghép chỉ hiện khi đang mở Cài đặt > Bluetooth.'
       : 'Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Máy sẽ hiện ở đây sau vài giây.';
   }
@@ -542,9 +547,15 @@ $('connect').addEventListener('click', () =>
 $('install-driver').addEventListener('click', () => run('driver', installDriver).then(checkUsb));
 
 $('flash').addEventListener('click', () => run('flash', async () => {
-  firmware ??= await loadFirmware().catch(() => {
-    throw new Error(HELPER_CLOSED);
-  });
+  if (!gateway.port) {
+    const chosen = await navigator.serial.requestPort({ filters: PORT_FILTERS });
+    $('firmware-text').textContent = 'Đang kiểm tra ESP32…';
+    await openGateway(chosen);
+  }
+  // The newest one, or the copy from when the page opened if the server is out of reach.
+  firmware = await loadFirmware().catch((e) => (log(String(e)), firmware));
+  if (!firmware) throw new Error(HELPER_CLOSED);
+  if (status?.fw === firmware.version) return; // nothing to install; the page now shows the board's version
   const port = gateway.port;
   await gateway.close();
   status = null;

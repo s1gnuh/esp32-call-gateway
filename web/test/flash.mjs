@@ -63,12 +63,9 @@ try {
   await page.goto(url, { waitUntil: 'networkidle0' });
   const listen = () => socket.on('data', (d) => page.evaluate((s) => fromChip(s), d.toString('base64')).catch(() => {}));
   listen();
-  await page.click('#connect');
   const text = (part, ms) => page.waitForFunction((p) => document.getElementById('firmware-text').textContent.includes(p), { timeout: ms }, part);
-  await text('chưa có firmware', 9000);
-  await page.waitForSelector('#flash:enabled', { visible: true, timeout: 9000 });
-  await page.click('#flash');
-  await text('nhấn giữ nút BOOT', 9000);
+  await page.click('#flash'); // one click: chooses the port, finds no firmware, installs it
+  await text('nhấn giữ nút BOOT', 20000);
   await page.screenshot({ path: `${shots}/5-boot.png` });
   await new Promise((r) => setTimeout(r, 6000));
   await page.evaluate(() => holdBoot());
