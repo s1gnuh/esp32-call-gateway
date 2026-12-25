@@ -111,6 +111,6 @@ void link_start(proto_frame_cb_t on_frame)
 
     // Core 1: the Bluetooth stack runs on core 0.
     xTaskCreatePinnedToCore(tx_task, "link_tx", 3072, NULL, 15, NULL, 1);
-    xTaskCreatePinnedToCore(rx_task, "link_rx", 4096, NULL, 14, NULL, 1);
+    xTaskCreatePinnedToCore(rx_task, "link_rx", 5120, NULL, 14, NULL, 1);
     esp_log_set_vprintf(log_to_frame);
 }

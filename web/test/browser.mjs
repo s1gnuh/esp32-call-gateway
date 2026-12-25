@@ -12,7 +12,7 @@ const proto = (await build({ entryPoints: [src], bundle: true, format: 'iife', g
 const FW = JSON.parse(readFileSync(new URL('../dist/app/firmware/manifest.json', import.meta.url))).version;
 
 function fakeEsp32(FW) {
-  const st = { fw: FW, scanning: false, linking: false, code: -1, phone: 'f0f0f0f0f0f0', connected: false, bonded: 0, pairing: true, rate: 0, call: 0, setup: 0, held: 0, number: '', battery: -1, signal: -1, dropped: 0, crc: 0, underruns: 0 };
+  const st = { fw: FW, scanning: false, linking: false, code: -1, phone: 'f0f0f0f0f0f0', connected: false, bonds: [], pairing: true, rate: 0, call: 0, setup: 0, held: 0, number: '', battery: -1, signal: -1, dropped: 0, crc: 0, underruns: 0 };
   const seq = {};
   let out, micBytes = 0, commands = [], audio, phase = 0, phaseStart;
   const send = (type, payload) => { try { out.enqueue(proto.encodeFrame(type, (seq[type] = (seq[type] ?? -1) + 1), payload)); } catch {} };
@@ -36,6 +36,7 @@ function fakeEsp32(FW) {
       }
     }, 5);
   };
+  const device = (last, major, rssi, name) => send(4, Uint8Array.of(0xaa, 0xbb, 0xcc, 0, 0, last, major, rssi & 0xff, ...new TextEncoder().encode(name)));
   const parser = new proto.FrameParser((type, s, p) => {
     if (type === 0x11 && p[0] * 1000 === st.rate) micBytes += p.length - 1;
     if (type !== 0x10) return;
@@ -43,14 +44,20 @@ function fakeEsp32(FW) {
     commands.push(cmd);
     if (cmd === 'scan') {
       set({ scanning: true });
-      const device = (last, major, rssi, name) => send(4, Uint8Array.of(0xaa, 0xbb, 0xcc, 0, 0, last, major, rssi & 0xff, ...new TextEncoder().encode(name)));
       device(1, 2, -48, '');
       device(1, 0xff, 0, 'iPhone của An'); // the name comes later, as on the real stack
       device(2, 4, -40, 'Loa JBL'); // not a phone
       device(3, 2, -80, 'Galaxy <b>S24</b>');
       setTimeout(() => set({ scanning: false }), 800);
     }
-    if (cmd.startsWith('connect ')) set({ scanning: false, linking: true, phone: cmd.slice(8), code: 4321 });
+    if (cmd === 'phones' && st.bonds.includes('aabbcc000009')) device(9, 0xff, 0, 'iPhone cũ'); // a name kept by the board
+    if (cmd.startsWith('connect ')) {
+      const phone = cmd.slice(8);
+      const bonded = st.bonds.includes(phone);
+      set({ scanning: false, linking: true, connected: false, phone, code: bonded ? -1 : 4321 });
+      if (bonded) setTimeout(() => set({ linking: false, connected: phone !== 'aabbcc000009' || !window.fake.away }), 300);
+    }
+    if (cmd.startsWith('forget ')) set({ bonds: st.bonds.filter((b) => b !== cmd.slice(7)) });
     if (cmd === 'answer') set({ setup: 0, call: 1, rate: 16000 });
     if (cmd === 'hangup') set({ setup: 0, call: 0, rate: 0, number: '' });
   });
@@ -96,20 +103,48 @@ try {
   assert.equal(await page.evaluate(() => fake.baud), 921600);
   await until(() => document.getElementById('mic').options.length > 1);
 
-  // Find a phone, pick it, have it refused once, then accepted.
-  await page.click('#scan');
+  // Phones nearby appear without a click. Pick one, have it refused once, then accepted.
+  const names = () => page.$$eval('#phones .phone', (b) => b.map((e) => e.firstChild.textContent));
+  const pick = async (name) => (await page.evaluateHandle((n) => [...document.querySelectorAll('#phones .phone')].find((e) => e.firstChild.textContent === n), name)).click();
+  const using = (name) => until((n) => document.querySelector('#phones [aria-current]')?.firstChild.textContent === n, name);
   await until(() => document.querySelectorAll('#phones li').length === 2 && !document.getElementById('scan').disabled);
-  assert.deepEqual(await page.$$eval('#phones button', (b) => b.map((e) => e.firstChild.textContent)), ['iPhone của An', 'Galaxy <b>S24</b>']);
+  assert.deepEqual(await names(), ['iPhone của An', 'Galaxy <b>S24</b>']);
   await shot('7-phones');
-  await page.click('#phones button');
+  await pick('iPhone của An');
   await until(() => document.getElementById('pair-code').textContent === '004321');
   await shot('8-code');
   await page.evaluate(() => fake.set({ linking: false, code: -1 }));
   await until(() => document.getElementById('alert').textContent.includes('Chưa ghép được'));
-  await page.click('#phones button');
+  await pick('iPhone của An');
   await until(() => !document.getElementById('pair-code').hidden);
-  await page.evaluate(() => fake.set({ linking: false, code: -1, connected: true, bonded: 1, pairing: false, battery: 4 }));
-  await until(() => document.getElementById('phone-text').textContent.startsWith('iPhone của An đã kết nối'));
+  await page.evaluate(() => fake.set({ linking: false, code: -1, connected: true, bonds: ['aabbcc000001', 'aabbcc000009'], pairing: false, battery: 4 }));
+  await using('iPhone của An');
+
+  // Scan next to the connected phone, then switch with one click, there and back.
+  await until(() => document.getElementById('phones').textContent.includes('iPhone cũ'));
+  const scans = () => page.evaluate(() => fake.commands.filter((c) => c === 'scan').length);
+  const before = await scans();
+  await page.click('#scan');
+  await until(() => document.getElementById('scan').disabled);
+  await until(() => !document.getElementById('scan').disabled);
+  assert.equal(await scans(), before + 1);
+  assert.deepEqual(await names(), ['iPhone của An', 'iPhone cũ', 'Galaxy <b>S24</b>']);
+  await shot('10-switch');
+  await pick('iPhone cũ');
+  await using('iPhone cũ');
+  await pick('iPhone của An');
+  await using('iPhone của An');
+  await page.evaluate(() => { fake.away = true; });
+  await pick('iPhone cũ'); // out of range: say so, and the board goes back by itself
+  await until(() => document.getElementById('alert').textContent.includes('Chưa kết nối được với iPhone cũ'));
+  await page.evaluate(() => fake.set({ connected: true, phone: 'aabbcc000001' }));
+  await using('iPhone của An');
+  const forget = await page.$('#phones li:nth-child(2) .quiet');
+  await forget.click();
+  assert.ok(!(await page.evaluate(() => fake.commands.some((c) => c.startsWith('forget')))));
+  await forget.click();
+  await until(() => fake.commands.includes('forget aabbcc000009') && !document.getElementById('phones').textContent.includes('iPhone cũ'));
+
   // Dial with the keypad: hold 0 for "+", one mistake, then the call.
   const key = async (k, hold = 0) => {
     const b = await page.evaluateHandle((x) => [...document.querySelectorAll('#keypad button')].find((e) => e.firstChild.textContent === x), k);
@@ -125,6 +160,7 @@ try {
   await until(() => fake.commands.includes('dial +849001230'));
   await page.evaluate(() => fake.set({ call: 1 }));
   await until(() => document.getElementById('call').hidden);
+  assert.ok(await page.$$eval('#phones button', (b) => b.every((e) => e.disabled))); // no switching during a call
   await key('5');
   await until(() => fake.commands.includes('dtmf 5'));
   assert.equal(await page.$eval('#number', (e) => e.value), '');

@@ -50,6 +50,21 @@ function clock(seconds) {
   return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
 }
 
+// For actions that cannot be undone: the button asks for a second press.
+function askTwice(button, action) {
+  const label = button.textContent;
+  let sure = false;
+  button.addEventListener('click', () => {
+    if (sure) return action();
+    sure = true;
+    button.textContent = `Bấm lần nữa để ${label.toLowerCase()}`;
+    setTimeout(() => {
+      sure = false;
+      button.textContent = label;
+    }, 4000);
+  });
+}
+
 async function run(name, task) {
   if (busy) return;
   busy = name;
@@ -74,6 +89,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function openGateway(port) {
   status = null;
+  bondsNamed = '';
   noFirmware = false;
   try {
     await gateway.open(port);
@@ -145,7 +161,7 @@ async function installDriver() {
 async function followSite() {
   const latest = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   const idle = !busy && !recorder && !$('number').value && !document.querySelector('audio')
-    && !status?.call && !status?.setup && !status?.rate && !status?.scanning && !status?.linking;
+    && !status?.call && !status?.setup && !status?.rate && !status?.linking;
   // One attempt per version, in case an old copy is still being served.
   if (latest && latest.version !== APP_VERSION && idle && sessionStorage.getItem('updated-to') !== latest.version) {
     sessionStorage.setItem('updated-to', latest.version);
@@ -183,55 +199,112 @@ async function installUpdate() {
   }
 }
 
-/* ---- phones nearby ---- */
+/* ---- phones ---- */
 
 const PHONE = 2; // Bluetooth major device class
-const phones = new Map(); // address -> what the scan found so far
+const SCAN_PAUSE = 10000; // between scans, so that a known phone can reconnect
+const nearby = new Map(); // address -> what the scans found so far
 let phonesShown = '';
-let scanned = false; // a scan has been started since the page connected
-let picked = null; // the phone we asked to pair
+let bondsNamed = ''; // the paired phones whose names have been asked for
+let scanCount = 0;
+let scanEnded = 0;
+let picked = null; // the phone we asked to connect
 
 function onDevice(found) {
-  const known = phones.get(found.address) ?? {};
-  phones.set(found.address, {
-    address: found.address,
+  const known = nearby.get(found.address) ?? {};
+  nearby.set(found.address, {
     major: found.major ?? known.major,
     rssi: found.rssi ?? known.rssi,
     name: found.name || known.name || '',
+    seen: scanCount,
   });
-  renderPhones();
+  if (found.name && status?.bonds?.includes(found.address)) saveName(found.address, found.name);
+  render();
 }
 
-function renderPhones() {
-  const list = [...phones.values()].filter((p) => p.major === PHONE).sort((a, b) => (b.rssi ?? -99) - (a.rssi ?? -99));
+function saveName(address, name) {
+  localStorage.setItem(`phone-${address}`, name);
+}
+
+function phoneName(address) {
+  return nearby.get(address)?.name || localStorage.getItem(`phone-${address}`) || '';
+}
+
+function distance(rssi) {
+  return !rssi ? '' : rssi > -60 ? 'Rất gần' : rssi > -75 ? 'Gần' : 'Ở xa';
+}
+
+function startScan() {
+  scanCount++;
+  scanEnded = Date.now(); // until the board reports the real end
+  gateway.command('scan');
+}
+
+// While no phone is connected, keep the list up to date without being asked.
+function scanWhenIdle() {
+  if (gateway.port && !busy && status?.bonds && !status.connected && !status.linking && !status.scanning
+    && !document.hidden && Date.now() - scanEnded > SCAN_PAUSE) startScan();
+}
+
+function phoneList() {
+  const { bonds, connected, linking, phone } = status;
+  const rows = bonds.map((address) => ({ address, bonded: true, rssi: nearby.get(address)?.rssi }));
+  for (const [address, p] of nearby) {
+    if (p.major === PHONE && !bonds.includes(address)) rows.push({ address, bonded: false, rssi: p.rssi });
+  }
+  return rows.map((p) => {
+    const active = connected && !linking && p.address === phone;
+    const state = active ? 'Đang dùng'
+      : linking && p.address === phone ? (p.bonded ? 'Đang chuyển…' : 'Đang chờ trả lời…')
+      : [p.bonded && 'Đã ghép', distance(p.rssi)].filter(Boolean).join(' · ');
+    return { address: p.address, bonded: p.bonded, active, name: phoneName(p.address) || 'Điện thoại chưa rõ tên', state };
+  });
+}
+
+function renderPhones(locked) {
+  const list = phoneList();
   // Rebuild only on a change: replacing a button in the middle of a click loses the click.
-  const state = JSON.stringify([list, picked, status?.linking]);
-  if (state === phonesShown) return list.length;
-  phonesShown = state;
+  const shown = JSON.stringify([list, locked]);
+  if (shown === phonesShown) return list.length;
+  phonesShown = shown;
   $('phones').replaceChildren(...list.map((p) => {
     const row = document.createElement('li');
     const button = document.createElement('button');
-    const signal = document.createElement('span');
-    signal.textContent = p.address === picked && status?.linking ? 'Đang chờ trả lời…'
-      : p.rssi > -60 ? 'Rất gần' : p.rssi > -75 ? 'Gần' : 'Ở xa';
-    button.append(p.name || 'Điện thoại chưa rõ tên', signal);
-    button.disabled = Boolean(status?.linking);
-    button.addEventListener('click', () => pickPhone(p));
+    const state = document.createElement('span');
+    state.textContent = p.state;
+    button.className = 'phone';
+    button.append(p.name, state);
+    button.disabled = locked;
+    if (p.active) button.setAttribute('aria-current', 'true');
+    button.addEventListener('click', () => !p.active && pickPhone(p.address));
     row.append(button);
+    if (p.bonded) {
+      const forget = document.createElement('button');
+      forget.className = 'quiet';
+      forget.textContent = 'Quên';
+      forget.setAttribute('aria-label', `Quên ${p.name}`);
+      forget.disabled = locked;
+      askTwice(forget, () => forgetPhone(p));
+      row.append(forget);
+    }
     return row;
   }));
   return list.length;
 }
 
-function pickPhone(phone) {
+function pickPhone(address) {
   alertUser('');
-  picked = phone.address;
-  if (phone.name) localStorage.setItem(`phone-${phone.address}`, phone.name);
-  gateway.command(`connect ${phone.address}`);
+  picked = address;
+  const name = phoneName(address);
+  if (name) saveName(address, name);
+  gateway.command(`connect ${address}`);
 }
 
-function phoneName() {
-  return localStorage.getItem(`phone-${status.phone}`) || 'Điện thoại';
+function forgetPhone(p) {
+  localStorage.removeItem(`phone-${p.address}`);
+  nearby.delete(p.address);
+  gateway.command(`forget ${p.address}`);
+  alertUser(`ESP32 đã quên ${p.name}. Muốn ghép lại máy này, trước hết hãy vào Cài đặt > Bluetooth trên máy đó, chọn "ESP32 Call Gateway" rồi "Quên thiết bị này".`);
 }
 
 /* ---- audio ---- */
@@ -285,12 +358,23 @@ function onStatus(next) {
     muted = false;
     callDirection = '';
   }
-  if (before?.linking && !next.linking && !next.connected && picked) {
-    alertUser('Chưa ghép được. Hãy để màn hình Cài đặt > Bluetooth mở trên điện thoại, bấm lại vào máy đó rồi chọn Ghép đôi trên điện thoại.');
+  const bonds = next.bonds?.join() ?? '';
+  if (bonds !== bondsNamed) {
+    bondsNamed = bonds;
+    if (bonds) gateway.command('phones');
   }
-  if (next.connected && !before?.connected) {
+  if (before?.scanning && !next.scanning) {
+    scanEnded = Date.now();
+    for (const [address, p] of nearby) if (p.seen < scanCount) nearby.delete(address); // gone since the last scan
+  }
+  if (before?.linking && !next.linking && picked) {
+    if (!(next.connected && next.phone === picked)) {
+      const name = phoneName(picked) || 'điện thoại';
+      alertUser(next.bonds?.includes(picked)
+        ? `Chưa kết nối được với ${name}. Hãy bật Bluetooth trên máy đó và để máy ở gần ESP32, rồi bấm lại.`
+        : 'Chưa ghép được. Hãy để màn hình Cài đặt > Bluetooth mở trên điện thoại, bấm lại vào máy đó rồi chọn Ghép đôi trên điện thoại.');
+    }
     picked = null;
-    phones.clear();
   }
   updateRecording();
   render();
@@ -337,18 +421,14 @@ function recordingRow(call) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   });
-  button('Xóa', async (b) => {
-    if (b.dataset.sure) {
-      await store.remove(call.id);
-      return renderRecordings();
-    }
-    b.dataset.sure = '1';
-    b.textContent = 'Bấm lần nữa để xóa';
-    setTimeout(() => {
-      delete b.dataset.sure;
-      b.textContent = 'Xóa';
-    }, 4000);
-  }).classList.add('quiet');
+  const remove = document.createElement('button');
+  remove.className = 'quiet';
+  remove.textContent = 'Xóa';
+  askTwice(remove, async () => {
+    await store.remove(call.id);
+    renderRecordings();
+  });
+  actions.append(remove);
   row.append(who, actions);
   return row;
 }
@@ -367,7 +447,7 @@ function render() {
     : status.setup === 1 ? `${status.number || 'Số ẩn'} đang gọi đến`
     : status.setup ? `Đang gọi ${status.number}`
     : 'Sẵn sàng';
-  const sub = !phone ? (ready ? 'Đang chờ điện thoại kết nối.' : 'Hoàn tất ba bước bên dưới để bắt đầu.')
+  const sub = !phone ? (ready ? 'Chọn điện thoại bên dưới để bắt đầu.' : 'Hoàn tất hai bước thiết lập bên dưới để bắt đầu.')
     : status.rate ? 'Âm thanh cuộc gọi đang đi qua máy tính này.'
     : status.call ? 'Âm thanh đang ở trên iPhone.'
     : status.setup ? ''
@@ -415,30 +495,32 @@ function render() {
   $('flash').disabled = Boolean(busy) || inCall;
   show('flash', open);
 
-  // Step 3: phone
-  const canScan = ready && status.scanning !== undefined; // firmware 0.2.0 and later
-  const found = canScan && !phone ? renderPhones() : 0;
+  // Phones
+  show('phone-panel', ready);
+  const canPick = Boolean(ready && status.bonds); // firmware 0.3.0 and later
+  const linking = Boolean(canPick && status.linking);
+  const found = canPick ? renderPhones(linking || inCall || Boolean(status.rate)) : 0;
+  const coded = Boolean(ready && status.code >= 0);
   show('phones', found);
-  show('pair-code', canScan && !phone && status.code >= 0);
-  if (canScan && status.code >= 0) $('pair-code').textContent = String(status.code).padStart(6, '0');
-  show('scan', canScan && !inCall && !status.linking);
+  show('pair-code', coded);
+  if (coded) $('pair-code').textContent = String(status.code).padStart(6, '0');
+  show('scan', canPick && !inCall && !linking);
   $('scan').disabled = Boolean(status?.scanning);
-  $('scan').textContent = status?.scanning ? 'Đang tìm…' : phone ? 'Đổi điện thoại' : scanned ? 'Tìm lại' : 'Tìm điện thoại';
-  $('step-phone').classList.toggle('done', phone);
-  $('phone-text').textContent = !ready ? 'Làm sau khi ESP32 đã có firmware.'
-    : phone ? `${phoneName()} đã kết nối.${status.battery >= 0 ? ` Pin khoảng ${status.battery * 20}%.` : ''}`
-    : status.linking ? (status.code >= 0 ? 'Trên điện thoại, kiểm tra đúng mã này rồi bấm Ghép đôi:' : `Đang gửi yêu cầu ghép đôi tới ${phoneName()}…`)
-    : status.scanning ? 'Đang tìm… Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó.'
-    : found ? 'Bấm vào điện thoại muốn ghép.'
-    : scanned ? 'Không thấy điện thoại nào. iPhone chỉ hiện ra khi màn hình Cài đặt > Bluetooth đang mở.'
-    : canScan ? 'Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó, rồi bấm "Tìm điện thoại".'
-    : status.pairing ? 'Trên iPhone, mở Cài đặt > Bluetooth rồi chọn "ESP32 Call Gateway".'
-    : 'Đang tìm lại điện thoại đã ghép. Hãy bật Bluetooth trên điện thoại.';
-  show('pair', ready && !phone && !status.pairing && !status.linking);
-  show('forget', ready && status.bonded > 0);
+  $('scan').textContent = status?.scanning ? 'Đang tìm…' : 'Tìm máy ở gần';
+  if (ready) {
+    const name = phoneName(status.phone) || 'Điện thoại';
+    $('phone-text').textContent = coded ? 'Trên điện thoại, kiểm tra đúng mã này rồi bấm Ghép đôi:'
+      : linking ? (status.bonds.includes(status.phone) ? `Đang chuyển sang ${name}…` : `Đang gửi yêu cầu ghép đôi tới ${name}…`)
+      : inCall && found > 1 ? 'Kết thúc cuộc gọi rồi mới chuyển máy được.'
+      : phone ? `${name} đã kết nối.${status.battery >= 0 ? ` Pin khoảng ${status.battery * 20}%.` : ''}${found > 1 ? ' Bấm vào máy khác để chuyển.' : ''}`
+      : !canPick ? 'Cập nhật firmware ở bước 2 để chọn điện thoại ngay tại đây.'
+      : found ? 'Bấm vào máy muốn kết nối. Máy chưa ghép chỉ hiện khi đang mở Cài đặt > Bluetooth.'
+      : 'Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Máy sẽ hiện ở đây sau vài giây.';
+  }
+  show('pair', canPick && !phone && !status.pairing && !linking);
 
-  const nextButton = !open ? (missing?.canInstall ? 'install-driver' : 'connect') : !ready || outdated ? 'flash' : phone ? '' : canScan ? 'scan' : 'pair';
-  for (const id of ['install-driver', 'connect', 'flash', 'pair', 'scan']) $(id).classList.toggle('primary', id === nextButton);
+  const nextButton = !open ? (missing?.canInstall ? 'install-driver' : 'connect') : !ready || outdated ? 'flash' : '';
+  for (const id of ['install-driver', 'connect', 'flash']) $(id).classList.toggle('primary', id === nextButton);
   $('install-driver').disabled = $('connect').disabled = Boolean(busy);
 
   if (ready && gateway.parser) {
@@ -495,17 +577,10 @@ $('answer').addEventListener('click', () => gateway.command('answer'));
 $('hangup').addEventListener('click', () => gateway.command('hangup'));
 $('take-audio').addEventListener('click', () => gateway.command('audio on'));
 $('scan').addEventListener('click', () => {
-  phones.clear();
-  picked = null;
-  scanned = true;
   alertUser('');
-  gateway.command('scan');
+  startScan();
 });
 $('pair').addEventListener('click', () => gateway.command('pair'));
-$('forget').addEventListener('click', () => {
-  gateway.command('forget');
-  alertUser('ESP32 đã quên các máy đã ghép. Trên iPhone, cũng hãy vào Cài đặt > Bluetooth và chọn "Quên thiết bị này" trước khi ghép lại.');
-});
 $('mute').addEventListener('click', () => {
   muted = !muted;
   render();
@@ -611,5 +686,6 @@ if (!navigator.serial) {
   await checkUsb();
   await autoConnect();
   setInterval(checkUsb, 3000);
+  setInterval(scanWhenIdle, 1000);
   render();
 }

@@ -8,8 +8,9 @@ tai nghe cắm vào máy tính, Windows 10/11 với Chrome hoặc Edge.
 3. Bấm "Chọn cổng USB" và chọn cổng CP210x. Cho phép trang dùng micro.
 4. Bấm "Cài firmware". Khi app yêu cầu, nhấn giữ nút BOOT trên board cho đến
    khi thanh tiến trình chạy.
-5. Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Trong app, bấm
-   "Tìm điện thoại", bấm vào máy của bạn, so mã rồi chọn Ghép đôi trên iPhone.
+5. Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Khi máy hiện
+   ra trong mục Điện thoại của app, bấm vào đó, so mã rồi chọn Ghép đôi trên iPhone.
+   Máy đã ghép luôn có trong danh sách: bấm vào là chuyển sang máy đó.
 6. Gọi hoặc nhận cuộc gọi như bình thường. Nếu tiếng còn ở iPhone, bấm nút âm thanh
    trong màn hình cuộc gọi rồi chọn "ESP32 Call Gateway".
 

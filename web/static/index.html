@@ -26,7 +26,7 @@
     <div class="call-head">
       <div>
         <h2 id="call-title">Chưa có cuộc gọi</h2>
-        <p id="call-sub">Hoàn tất ba bước bên dưới để bắt đầu.</p>
+        <p id="call-sub">Hoàn tất hai bước thiết lập bên dưới để bắt đầu.</p>
       </div>
       <span id="rec" class="rec" hidden>Đang ghi <b id="rec-time">0:00</b></span>
     </div>
@@ -53,6 +53,17 @@
     </form>
   </section>
 
+  <section id="phone-panel" aria-labelledby="phone-title" hidden>
+    <h2 id="phone-title">Điện thoại</h2>
+    <p id="phone-text" role="status"></p>
+    <p id="pair-code" class="code" hidden></p>
+    <ul id="phones" class="phones" hidden></ul>
+    <div class="actions">
+      <button id="scan" hidden>Tìm máy ở gần</button>
+      <button id="pair" class="quiet" hidden>Ghép từ iPhone</button>
+    </div>
+  </section>
+
   <section aria-labelledby="setup-title">
     <h2 id="setup-title">Thiết lập</h2>
     <ol class="steps">
@@ -69,17 +80,6 @@
         <p id="firmware-text"></p>
         <progress id="flash-progress" max="1" value="0" hidden></progress>
         <div class="actions"><button id="flash">Cài firmware</button></div>
-      </li>
-      <li id="step-phone">
-        <h3>Ghép đôi điện thoại</h3>
-        <p id="phone-text"></p>
-        <p id="pair-code" class="code" hidden></p>
-        <ul id="phones" class="phones" hidden></ul>
-        <div class="actions">
-          <button id="scan" hidden>Tìm điện thoại</button>
-          <button id="pair" class="quiet" hidden>Ghép từ iPhone</button>
-          <button id="forget" class="quiet" hidden>Quên các máy đã ghép</button>
-        </div>
       </li>
     </ol>
   </section>

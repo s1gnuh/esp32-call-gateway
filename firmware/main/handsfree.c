@@ -25,6 +25,8 @@
 #define DEVICE_NAME "ESP32 Call Gateway"
 #define SCAN_LENGTH 10  // in units of 1.28 s
 #define LINK_TIMEOUT_US (45LL * 1000000)  // time for the user to answer on the phone
+#define PAGE_TIMEOUT_US (20LL * 1000000)  // no answer from the stack by then: try again
+#define MAX_PHONES 15                     // CONFIG_BT_SMP_MAX_BONDS
 #define PAIRING_WINDOW_US (180LL * 1000000)
 
 // Microphone jitter buffer, in milliseconds.
@@ -44,9 +46,10 @@ static struct {
     char number[ESP_BT_HF_CLIENT_NUMBER_LEN + 1];
     int64_t pairing_until;
     bool scanning;
-    bool scan_wanted;           // scan as soon as the current phone has disconnected
-    esp_bd_addr_t target;       // the phone picked from the scan
-    bool target_wanted;         // connect to it as soon as the scan has stopped
+    bool scan_wanted;           // scan as soon as the current connection attempt has ended
+    int64_t connecting_until;   // non-zero during a connection attempt
+    esp_bd_addr_t target;       // the phone picked in the app
+    bool target_wanted;         // connect to it as soon as the radio is free
     int64_t linking_until;      // non-zero while waiting for that phone
     int pair_code;              // the code the phone shows, or -1
     uint32_t mic_underruns;
@@ -55,6 +58,75 @@ static struct {
 static StreamBufferHandle_t s_mic;
 static volatile bool s_mic_primed;
 static volatile bool s_ready;
+
+/* ---- known phones ---- */
+
+static int bonded_phones(esp_bd_addr_t list[MAX_PHONES])
+{
+    int n = MAX_PHONES;
+    return esp_bt_gap_get_bond_device_list(&n, list) == ESP_OK ? n : 0;
+}
+
+static void format_address(char out[13], const esp_bd_addr_t a)
+{
+    snprintf(out, 13, "%02x%02x%02x%02x%02x%02x", a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+
+static void parse_address(esp_bd_addr_t out, const char *hex)
+{
+    for (int i = 0; i < 6; i++) {
+        char byte[3] = {hex[i * 2], hex[i * 2 + 1], 0};
+        out[i] = strtoul(byte, NULL, 16);
+    }
+}
+
+// Sends the name of a paired phone, as kept in flash.
+static void report_name(const esp_bd_addr_t addr)
+{
+    uint8_t out[8 + ESP_BT_GAP_MAX_BDNAME_LEN + 1];
+    char key[13];
+    nvs_handle_t nvs;
+    size_t len = sizeof(out) - 8;
+    format_address(key, addr);
+    if (nvs_open("names", NVS_READONLY, &nvs) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_str(nvs, key, (char *)out + 8, &len) == ESP_OK && len > 1) {
+        memcpy(out, addr, 6);
+        out[6] = 0xFF;
+        out[7] = 0;
+        link_send(FRAME_DEVICE, out, 8 + len - 1);
+    }
+    nvs_close(nvs);
+}
+
+static void save_name(const esp_bd_addr_t addr, const char *name)
+{
+    char key[13], old[ESP_BT_GAP_MAX_BDNAME_LEN + 1];
+    nvs_handle_t nvs;
+    size_t len = sizeof(old);
+    format_address(key, addr);
+    if (nvs_open("names", NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_str(nvs, key, old, &len) != ESP_OK || strcmp(old, name)) {
+        nvs_set_str(nvs, key, name);
+        nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+}
+
+static void erase_name(const esp_bd_addr_t addr)
+{
+    char key[13];
+    nvs_handle_t nvs;
+    format_address(key, addr);
+    if (nvs_open("names", NVS_READWRITE, &nvs) == ESP_OK) {
+        nvs_erase_key(nvs, key);
+        nvs_commit(nvs);
+        nvs_close(nvs);
+    }
+}
 
 /* ---- state reports ---- */
 
@@ -72,18 +144,25 @@ static void set_number(const char *number)
 
 void handsfree_report(void)
 {
-    char json[512];
-    const uint8_t *a = s.linking_until ? s.target : s.peer;
+    char json[768], phone[13], bonds[MAX_PHONES * 15 + 1];
+    esp_bd_addr_t list[MAX_PHONES];
+    int count = bonded_phones(list), used = 0;
+    bonds[0] = 0;
+    for (int i = 0; i < count; i++) {
+        format_address(phone, list[i]);
+        used += snprintf(bonds + used, sizeof(bonds) - used, "%s\"%s\"", i ? "," : "", phone);
+    }
+    format_address(phone, s.linking_until ? s.target : s.peer);
     int n = snprintf(json, sizeof(json),
-                     "{\"fw\":\"%s\",\"connected\":%s,\"bonded\":%d,\"pairing\":%s,\"rate\":%d,"
-                     "\"scanning\":%s,\"linking\":%s,\"code\":%d,\"phone\":\"%02x%02x%02x%02x%02x%02x\","
+                     "{\"fw\":\"%s\",\"connected\":%s,\"bonds\":[%s],\"pairing\":%s,\"rate\":%d,"
+                     "\"scanning\":%s,\"linking\":%s,\"code\":%d,\"phone\":\"%s\","
                      "\"call\":%d,\"setup\":%d,\"held\":%d,\"number\":\"%s\",\"battery\":%d,"
                      "\"signal\":%d,\"dropped\":%" PRIu32 ",\"crc\":%" PRIu32 ",\"underruns\":%" PRIu32 "}",
                      esp_app_get_description()->version, s.connected ? "true" : "false",
-                     esp_bt_gap_get_bond_device_num(),
+                     bonds,
                      s.pairing_until ? "true" : "false", s.rate_khz * 1000,
                      s.scanning || s.scan_wanted ? "true" : "false", s.linking_until ? "true" : "false",
-                     s.pair_code, a[0], a[1], a[2], a[3], a[4], a[5], s.call, s.setup, s.held,
+                     s.pair_code, phone, s.call, s.setup, s.held,
                      s.number, s.battery, s.signal, link_dropped(), link_crc_errors(), s.mic_underruns);
     if (n > 0 && n < (int)sizeof(json)) {
         link_send(FRAME_STATUS, (const uint8_t *)json, n);
@@ -113,20 +192,21 @@ static void start_pairing(void)
     }
 }
 
-static void forget_all(void)
+static void forget_phone(const esp_bd_addr_t addr)
 {
-    if (s.connected) {
+    if (s.connected && !memcmp(addr, s.peer, sizeof(s.peer))) {
         esp_hf_client_disconnect(s.peer);
     }
-    int n = esp_bt_gap_get_bond_device_num();
-    if (n > 0) {
-        esp_bd_addr_t *list = malloc(n * sizeof(*list));
-        if (list && esp_bt_gap_get_bond_device_list(&n, list) == ESP_OK) {
-            for (int i = 0; i < n; i++) {
-                esp_bt_gap_remove_bond_device(list[i]);
-            }
-        }
-        free(list);
+    esp_bt_gap_remove_bond_device((uint8_t *)addr);
+    erase_name(addr);
+}
+
+static void forget_all(void)
+{
+    esp_bd_addr_t list[MAX_PHONES];
+    int n = bonded_phones(list);
+    for (int i = 0; i < n; i++) {
+        forget_phone(list[i]);
     }
     start_pairing();
 }
@@ -146,78 +226,99 @@ static void remember_phone(const esp_bd_addr_t addr)
     }
 }
 
+static void connect_to(esp_bd_addr_t addr)
+{
+    s.connecting_until = esp_timer_get_time() + PAGE_TIMEOUT_US;
+    if (esp_hf_client_connect(addr) != ESP_OK) {
+        s.connecting_until = 0;
+    }
+}
+
 static void connect_known_phone(void)
 {
-    int n = esp_bt_gap_get_bond_device_num();
+    esp_bd_addr_t list[MAX_PHONES], last = {0};
+    int n = bonded_phones(list), pick = 0;
     if (n <= 0) {
         return;
     }
-    esp_bd_addr_t *list = malloc(n * sizeof(*list));
-    if (list && esp_bt_gap_get_bond_device_list(&n, list) == ESP_OK && n > 0) {
-        esp_bd_addr_t last = {0};
-        size_t len = sizeof(last);
-        nvs_handle_t nvs;
-        if (nvs_open("gateway", NVS_READONLY, &nvs) == ESP_OK) {
-            nvs_get_blob(nvs, "phone", last, &len);
-            nvs_close(nvs);
-        }
-        int pick = 0;
-        for (int i = 0; i < n; i++) {
-            if (!memcmp(list[i], last, sizeof(last))) {
-                pick = i;
-            }
-        }
-        esp_hf_client_connect(list[pick]);
+    size_t len = sizeof(last);
+    nvs_handle_t nvs;
+    if (nvs_open("gateway", NVS_READONLY, &nvs) == ESP_OK) {
+        nvs_get_blob(nvs, "phone", last, &len);
+        nvs_close(nvs);
     }
-    free(list);
+    for (int i = 0; i < n; i++) {
+        if (!memcmp(list[i], last, sizeof(last))) {
+            pick = i;
+        }
+    }
+    connect_to(list[pick]);
 }
 
-/* ---- finding phones nearby ---- */
+/* ---- finding phones nearby and switching between them ---- */
 
+static bool in_call(void)
+{
+    return s.call || s.setup || s.rate_khz;
+}
+
+// Works next to a connected phone too, as long as no call needs the radio.
 static void start_scan(void)
 {
-    // An open pairing window also keeps the board from reconnecting to the previous phone.
-    s.pairing_until = esp_timer_get_time() + PAIRING_WINDOW_US;
-    if (s.connected) {
-        s.scan_wanted = true;
-        esp_hf_client_disconnect(s.peer);
-        return;
+    s.scan_wanted = s.connecting_until != 0;
+    if (s.scan_wanted) {
+        return;  // continues when the attempt has ended
     }
-    s.scan_wanted = false;
     esp_err_t err = esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, SCAN_LENGTH, 0);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "scan: %s", esp_err_to_name(err));
     }
 }
 
-static void connect_target(void)
+static void stop_scan(void)
 {
-    s.target_wanted = false;
-    s.linking_until = esp_timer_get_time() + LINK_TIMEOUT_US;
-    s.pair_code = -1;
-    esp_hf_client_connect(s.target);
+    s.scan_wanted = false;
+    if (s.scanning) {
+        esp_bt_gap_cancel_discovery();
+    }
+}
+
+// Moves one step closer to the picked phone. Called again whenever a scan, a connection or a
+// connection attempt has ended.
+static void go_to_target(void)
+{
+    if (!s.target_wanted) {
+        return;
+    }
+    if (s.scanning) {
+        esp_bt_gap_cancel_discovery();
+    } else if (s.connected) {
+        esp_hf_client_disconnect(s.peer);
+    } else if (!s.connecting_until) {
+        s.target_wanted = false;
+        connect_to(s.target);
+    }
 }
 
 static void pick_phone(const char *hex)
 {
-    if (s.connected || s.linking_until) {
+    esp_bd_addr_t addr;
+    parse_address(addr, hex);
+    if (s.linking_until || in_call() || (s.connected && !memcmp(addr, s.peer, sizeof(addr)))) {
         return;
     }
-    for (int i = 0; i < 6; i++) {
-        char byte[3] = {hex[i * 2], hex[i * 2 + 1], 0};
-        s.target[i] = strtoul(byte, NULL, 16);
-    }
-    if (s.scanning) {
-        s.target_wanted = true;  // continues when the scan has stopped
-        esp_bt_gap_cancel_discovery();
-    } else {
-        connect_target();
-    }
+    memcpy(s.target, addr, sizeof(addr));
+    s.scan_wanted = false;
+    s.pair_code = -1;
+    s.target_wanted = true;
+    s.linking_until = esp_timer_get_time() + LINK_TIMEOUT_US;
+    go_to_target();
 }
 
 static void end_linking(void)
 {
     s.linking_until = 0;
+    s.target_wanted = false;
     s.pair_code = -1;
 }
 
@@ -275,10 +376,16 @@ static void housekeeping_task(void *arg)
             update_scan_mode();
         }
         if (s.linking_until && esp_timer_get_time() > s.linking_until) {
-            esp_hf_client_disconnect(s.target);
+            if (!s.connected) {
+                esp_hf_client_disconnect(s.target);
+            }
             end_linking();
         }
-        if (s.connected || s.scanning || s.linking_until) {
+        if (s.connecting_until && esp_timer_get_time() > s.connecting_until && s.pair_code < 0) {
+            s.connecting_until = 0;
+            go_to_target();
+        }
+        if (s.connected || s.scanning || s.linking_until || s.connecting_until) {
             wait = 3;
             backoff = 5;
         } else if (!s.pairing_until && --wait <= 0) {
@@ -307,10 +414,16 @@ static void gap_cb(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param)
         return;
     case ESP_BT_GAP_DISC_STATE_CHANGED_EVT:
         s.scanning = param->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STARTED;
-        if (!s.scanning && s.target_wanted) {
-            connect_target();
+        if (!s.scanning) {
+            go_to_target();
         }
         break;
+    case ESP_BT_GAP_READ_REMOTE_NAME_EVT:
+        if (param->read_rmt_name.stat == ESP_BT_STATUS_SUCCESS && param->read_rmt_name.rmt_name[0]) {
+            save_name(param->read_rmt_name.bda, (const char *)param->read_rmt_name.rmt_name);
+            report_name(param->read_rmt_name.bda);
+        }
+        return;
     case ESP_BT_GAP_CFM_REQ_EVT:
         // The PC shows this code, and the user confirms it on the phone. The board itself
         // agrees only while pairing is open or for the phone that was picked.
@@ -397,6 +510,7 @@ static void set_audio(uint8_t rate_khz)
     xStreamBufferReset(s_mic);  // no microphone audio left over from the previous call
     s.rate_khz = rate_khz;
     if (rate_khz) {
+        stop_scan();
         esp_hf_client_register_data_callback(on_call_audio, on_mic_needed);
     }
     ESP_LOGI(TAG, "call audio: %d kHz", rate_khz);
@@ -407,6 +521,7 @@ static void set_audio(uint8_t rate_khz)
 static void refresh_call(void)
 {
     if (s.call || s.setup) {
+        stop_scan();
         esp_hf_client_query_current_calls();  // gives the number for outgoing calls too
     } else {
         s.number[0] = 0;
@@ -421,9 +536,18 @@ static void hf_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *para
         case ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED:
             memcpy(s.peer, param->conn_stat.remote_bda, sizeof(s.peer));
             s.connected = true;
+            s.connecting_until = 0;
+            s.scan_wanted = false;
+            if (s.linking_until && memcmp(s.peer, s.target, sizeof(s.peer))) {
+                // Another phone was faster than the picked one.
+                s.target_wanted = true;
+                go_to_target();
+                break;
+            }
             s.pairing_until = 0;
             end_linking();
             remember_phone(s.peer);
+            esp_bt_gap_read_remote_name(s.peer);
             esp_hf_client_volume_update(ESP_HF_VOLUME_CONTROL_TARGET_SPK, 15);
             esp_hf_client_volume_update(ESP_HF_VOLUME_CONTROL_TARGET_MIC, 15);
             update_scan_mode();
@@ -434,7 +558,12 @@ static void hf_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *para
             s.battery = s.signal = -1;
             s.number[0] = 0;
             s.rate_khz = 0;
-            end_linking();
+            s.connecting_until = 0;
+            if (s.target_wanted) {
+                go_to_target();
+            } else {
+                end_linking();
+            }
             update_scan_mode();
             if (s.scan_wanted) {
                 start_scan();
@@ -500,12 +629,23 @@ void handsfree_command(const char *cmd)
     } else if (!strcmp(cmd, "forget")) {
         forget_all();
     } else if (!strcmp(cmd, "scan")) {
-        if (!s.scanning && !s.linking_until && !s.call && !s.setup) {
+        if (!s.scanning && !s.linking_until && !in_call()) {
             start_scan();
         }
     } else if (!strncmp(cmd, "connect ", 8) && strlen(cmd) == 20 &&
                strspn(cmd + 8, "0123456789abcdef") == 12) {
         pick_phone(cmd + 8);
+    } else if (!strcmp(cmd, "phones")) {
+        esp_bd_addr_t list[MAX_PHONES];
+        int n = bonded_phones(list);
+        for (int i = 0; i < n; i++) {
+            report_name(list[i]);
+        }
+    } else if (!strncmp(cmd, "forget ", 7) && strlen(cmd) == 19 &&
+               strspn(cmd + 7, "0123456789abcdef") == 12) {
+        esp_bd_addr_t addr;
+        parse_address(addr, cmd + 7);
+        forget_phone(addr);
     } else if (!s.connected) {
         ESP_LOGW(TAG, "no phone connected, ignored: %s", cmd);
     } else if (!strcmp(cmd, "answer")) {
@@ -560,5 +700,5 @@ void handsfree_start(void)
         update_scan_mode();
     }
     s_ready = true;
-    xTaskCreatePinnedToCore(housekeeping_task, "housekeeping", 4096, NULL, 3, NULL, 1);
+    xTaskCreatePinnedToCore(housekeeping_task, "housekeeping", 5120, NULL, 3, NULL, 1);
 }
