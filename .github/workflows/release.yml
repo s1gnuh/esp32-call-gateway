@@ -1,0 +1,80 @@
+# Every push to main builds the firmware and the web app, tests them, and publishes the site.
+name: release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.7
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: bash
+        working-directory: firmware
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: |
+            firmware/build/flash_args
+            firmware/build/call_gateway.bin
+            firmware/build/bootloader/bootloader.bin
+            firmware/build/partition_table/partition-table.bin
+
+  app:
+    needs: firmware
+    runs-on: ubuntu-latest
+    env:
+      APP_VERSION: 2.0.${{ github.run_number }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: firmware/build
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Test in Chrome with a simulated ESP32
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory dist/app &
+          sleep 1
+          node test/browser.mjs http://127.0.0.1:8080/ "$RUNNER_TEMP"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist/app
+
+  # Needs Settings > Pages > Source: GitHub Actions.
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

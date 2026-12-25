@@ -1,0 +1,20 @@
+GHI ÂM CUỘC GỌI IPHONE QUA ESP32
+
+Cần có: ESP32 đời gốc (ví dụ WROOM-32; không dùng S3, C3), cáp USB có truyền dữ liệu,
+tai nghe cắm vào máy tính, Windows 10/11 với Chrome hoặc Edge.
+
+1. Giải nén toàn bộ thư mục, rồi chạy Start.bat. Giữ cửa sổ đen mở trong lúc dùng.
+2. Bấm "Cài driver" nếu trang báo thiếu, rồi bấm Yes khi Windows hỏi quyền quản trị.
+3. Bấm "Chọn cổng USB" và chọn cổng CP210x. Cho phép trang dùng micro.
+4. Bấm "Cài firmware". Khi app yêu cầu, nhấn giữ nút BOOT trên board cho đến
+   khi thanh tiến trình chạy.
+5. Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Trong app, bấm
+   "Tìm điện thoại", bấm vào máy của bạn, so mã rồi chọn Ghép đôi trên iPhone.
+6. Gọi hoặc nhận cuộc gọi như bình thường. Nếu tiếng còn ở iPhone, bấm nút âm thanh
+   trong màn hình cuộc gọi rồi chọn "ESP32 Call Gateway".
+
+Bản ghi là tệp WAV mono, có tiếng của cả hai bên.
+Bản ghi nằm trong trình duyệt. Xóa dữ liệu trình duyệt sẽ mất bản ghi, nên hãy tải về.
+
+Cập nhật: tải GhiAmCuocGoi.zip mới về thư mục Tải xuống (Downloads), không cần giải nén.
+App sẽ hiện nút "Cập nhật". Tệp zip được chuyển vào Thùng rác sau khi cập nhật xong.

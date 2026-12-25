@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghi âm cuộc gọi qua ESP32</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="app.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Ghi âm cuộc gọi</h1>
+  <p id="summary" role="status">Đang khởi động…</p>
+</header>
+
+<main>
+  <div id="update" class="update" hidden>
+    <span id="update-text" role="status"></span>
+    <button id="update-now" class="primary">Cập nhật</button>
+  </div>
+  <p id="alert" class="alert" role="alert" hidden></p>
+
+  <section class="call" aria-labelledby="call-title">
+    <div class="call-head">
+      <div>
+        <h2 id="call-title">Chưa có cuộc gọi</h2>
+        <p id="call-sub">Hoàn tất ba bước bên dưới để bắt đầu.</p>
+      </div>
+      <span id="rec" class="rec" hidden>Đang ghi <b id="rec-time">0:00</b></span>
+    </div>
+
+    <div class="meters">
+      <label>Đầu dây bên kia <meter id="meter-caller" max="1" value="0"></meter></label>
+      <label>Micro của bạn <meter id="meter-mic" max="1" value="0"></meter></label>
+    </div>
+
+    <div class="actions">
+      <button id="answer" class="go" hidden>Nghe máy</button>
+      <button id="hangup" class="stop" hidden>Kết thúc</button>
+      <button id="take-audio" hidden>Chuyển âm thanh về máy tính</button>
+      <button id="mute" aria-pressed="false" hidden>Tắt micro</button>
+      <button id="record" hidden>Ghi âm</button>
+    </div>
+    <form id="dial" class="dial" hidden>
+      <div id="number-row" class="number">
+        <input id="number" type="tel" inputmode="tel" placeholder="Nhập số điện thoại" aria-label="Số điện thoại" autocomplete="off">
+        <button type="button" id="erase" class="quiet" aria-label="Xóa số cuối">⌫</button>
+      </div>
+      <div id="keypad" class="keypad" role="group" aria-label="Bảng bấm số"></div>
+      <button id="call" class="go">Gọi</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="setup-title">
+    <h2 id="setup-title">Thiết lập</h2>
+    <ol class="steps">
+      <li id="step-usb">
+        <h3>Cắm ESP32 vào máy tính</h3>
+        <p id="usb-text"></p>
+        <div class="actions">
+          <button id="install-driver" hidden>Cài driver</button>
+          <button id="connect">Chọn cổng USB</button>
+        </div>
+      </li>
+      <li id="step-firmware">
+        <h3>Cài firmware cho ESP32</h3>
+        <p id="firmware-text"></p>
+        <progress id="flash-progress" max="1" value="0" hidden></progress>
+        <div class="actions"><button id="flash">Cài firmware</button></div>
+      </li>
+      <li id="step-phone">
+        <h3>Ghép đôi điện thoại</h3>
+        <p id="phone-text"></p>
+        <p id="pair-code" class="code" hidden></p>
+        <ul id="phones" class="phones" hidden></ul>
+        <div class="actions">
+          <button id="scan" hidden>Tìm điện thoại</button>
+          <button id="pair" class="quiet" hidden>Ghép từ iPhone</button>
+          <button id="forget" class="quiet" hidden>Quên các máy đã ghép</button>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="headset-title">
+    <h2 id="headset-title">Tai nghe</h2>
+    <div class="fields">
+      <label>Nghe qua <select id="speaker"></select></label>
+      <label>Nói qua <select id="mic"></select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="auto" checked> Tự động ghi âm khi cuộc gọi được kết nối</label>
+    <p class="note">Hãy báo cho người ở đầu dây bên kia biết cuộc gọi được ghi âm.</p>
+  </section>
+
+  <section aria-labelledby="list-title">
+    <h2 id="list-title">Bản ghi</h2>
+    <p id="empty">Chưa có bản ghi nào. Bản ghi được lưu trong trình duyệt này; hãy tải về những bản cần giữ lâu.</p>
+    <ul id="recordings" class="recordings"></ul>
+  </section>
+
+  <details>
+    <summary>Nhật ký kỹ thuật</summary>
+    <p id="stats" class="note"></p>
+    <pre id="log" tabindex="0"></pre>
+  </details>
+  <p id="version" class="note"></p>
+</main>
+</body>
+</html>
