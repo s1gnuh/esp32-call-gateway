@@ -1,6 +1,7 @@
 import { Gateway, PORT_FILTERS, USB_CHIPS } from './gateway.js';
 import { Headset } from './headset.js';
 import { Recorder, RecordingStore } from './recordings.js';
+import { flash, loadFirmware } from './flasher.js';
 import { RATE, Upsampler, bytesToInt16, downsample2, int16ToBytes, peak } from './pcm.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,11 +10,12 @@ const gateway = new Gateway();
 const headset = new Headset(onMic);
 
 let status = null; // last report from the firmware
-let busy = null; // 'connect', 'driver' or 'update' while one of those runs
+let busy = null; // 'connect', 'driver', 'update' or 'flash' while one of those runs
 let noFirmware = false;
 let usb = null; // what the local helper sees on USB; null when it is not running
 let muted = false;
 let recorder = null;
+let firmware = null; // the images that came with this app
 let manualRecord = null; // true or false once the user has pressed the record button in this call
 let callStarted = 0;
 let upsampler = new Upsampler();
@@ -434,7 +436,7 @@ function recordingRow(call) {
 /* ---- rendering ---- */
 
 function render() {
-  const open = Boolean(gateway.port);
+  const open = Boolean(gateway.port) || busy === 'flash';
   const ready = Boolean(open && status);
   const phone = Boolean(ready && status.connected);
   const inCall = Boolean(phone && (status.call || status.setup));
@@ -468,10 +470,9 @@ function render() {
 
   // USB and driver
   const canPick = Boolean(ready && status.bonds); // firmware 0.3.0 and later
-  const needsFirmware = noFirmware || (ready && !canPick);
+  const needsFirmware = open && (noFirmware || (ready && !canPick));
   const missing = usb?.find((d) => !d.driver);
-  $('usb-text').textContent = needsFirmware ? `ESP32 này ${ready ? `đang chạy firmware ${status.fw}` : 'chưa có firmware của app'}. Hãy nạp bản mới nhất, chỉ cần một lần.`
-    : ready ? `Đã kết nối qua ${USB_CHIPS[gateway.port?.getInfo().usbVendorId] ?? 'USB'}, firmware ${status.fw}.`
+  $('usb-text').textContent = ready ? `Đã kết nối qua ${USB_CHIPS[gateway.port?.getInfo().usbVendorId] ?? 'USB'}, firmware ${status.fw}.`
     : open ? `Đã kết nối qua ${USB_CHIPS[gateway.port?.getInfo().usbVendorId] ?? 'USB'}.`
     : busy === 'driver' ? 'Đang cài driver từ Windows Update, có thể mất vài phút. Khi Windows hỏi quyền cho Windows PowerShell, hãy bấm Yes.'
     : busy === 'connect' ? 'Đang kết nối…'
@@ -482,7 +483,13 @@ function render() {
     : 'Cắm ESP32 bằng cáp USB có truyền dữ liệu, rồi chọn cổng của nó. Nếu danh sách trống, cài driver CP210x trong Windows Update > Advanced options > Optional updates.';
   show('install-driver', !open && missing?.canInstall);
   show('connect', !open);
-  show('firmware-help', needsFirmware);
+
+  // Firmware: only for a board that does not have it yet, or has one without the phone list
+  show('firmware-panel', needsFirmware || busy === 'flash');
+  if (busy !== 'flash') {
+    $('firmware-text').textContent = `${ready ? `ESP32 đang chạy bản ${status.fw}, chưa có danh sách điện thoại.` : 'ESP32 này chưa có firmware của app.'} Bấm nút bên dưới để nạp, mất khoảng một phút và chỉ cần làm một lần. Việc nạp sẽ thay chương trình đang có trên ESP32.`;
+  }
+  $('flash').disabled = Boolean(busy) || inCall;
 
   // Phones
   show('phone-panel', ready);
@@ -501,7 +508,7 @@ function render() {
       : linking ? (status.bonds.includes(status.phone) ? `Đang chuyển sang ${name}…` : `Đang gửi yêu cầu ghép đôi tới ${name}…`)
       : inCall && found > 1 ? 'Kết thúc cuộc gọi rồi mới chuyển máy được.'
       : phone ? `${name} đã kết nối.${status.battery >= 0 ? ` Pin khoảng ${status.battery * 20}%.` : ''}${found > 1 ? ' Bấm vào máy khác để chuyển.' : ''}`
-      : !canPick ? 'Nạp firmware mới nhất cho ESP32 để chọn điện thoại ngay tại đây.'
+      : !canPick ? 'Nạp firmware ở trên để chọn điện thoại ngay tại đây.'
       : found ? 'Bấm vào máy muốn kết nối. Máy chưa ghép chỉ hiện khi đang mở Cài đặt > Bluetooth.'
       : 'Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Máy sẽ hiện ở đây sau vài giây.';
   }
@@ -526,13 +533,39 @@ gateway.addEventListener('lost', () => {
   status = null;
   updateRecording(); // saves the call so far
   render();
-  alertUser('Mất kết nối USB với ESP32. Hãy kiểm tra cáp.');
+  if (busy !== 'flash') alertUser('Mất kết nối USB với ESP32. Hãy kiểm tra cáp.');
 });
 
 $('connect').addEventListener('click', () =>
   run('connect', async () => openGateway(await navigator.serial.requestPort({ filters: PORT_FILTERS }))));
 
 $('install-driver').addEventListener('click', () => run('driver', installDriver).then(checkUsb));
+
+$('flash').addEventListener('click', () => run('flash', async () => {
+  firmware ??= await loadFirmware().catch(() => {
+    throw new Error(HELPER_CLOSED);
+  });
+  const port = gateway.port;
+  await gateway.close();
+  status = null;
+  show('flash-progress', true);
+  $('flash-progress').value = 0;
+  try {
+    await flash(port, firmware, {
+      onStep: (text) => ($('firmware-text').textContent = text),
+      onProgress: (p) => ($('flash-progress').value = p),
+      onLog: log,
+    });
+  } catch (e) {
+    alertUser(e.message);
+    await openGateway(port).catch(() => {}); // ready for another try
+    throw e;
+  } finally {
+    show('flash-progress', false);
+  }
+  await openGateway(port);
+  if (noFirmware) throw new Error('Đã nạp firmware nhưng ESP32 chưa phản hồi. Hãy bấm nút EN/RST trên board, hoặc rút cáp ra cắm lại.');
+}));
 
 $('update-now').addEventListener('click', () => run('update', installUpdate));
 $('answer').addEventListener('click', () => gateway.command('answer'));
@@ -641,6 +674,7 @@ if (!navigator.serial) {
   $('summary').textContent = 'Không dùng được trên trình duyệt này.';
 } else {
   navigator.storage?.persist?.();
+  firmware = await loadFirmware().catch((e) => (log(String(e)), null));
   await listDevices();
   navigator.mediaDevices.addEventListener('devicechange', listDevices);
   navigator.serial.addEventListener('connect', autoConnect);

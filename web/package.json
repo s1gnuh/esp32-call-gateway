@@ -11,6 +11,7 @@
   "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",
+    "esptool-js": "^0.8.0",
     "puppeteer-core": "^26.3.0"
   },
   "type": "module"

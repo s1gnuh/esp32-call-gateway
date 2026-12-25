@@ -53,6 +53,13 @@
     </form>
   </section>
 
+  <section id="firmware-panel" aria-labelledby="firmware-title" hidden>
+    <h2 id="firmware-title">Nạp firmware</h2>
+    <p id="firmware-text" role="status"></p>
+    <progress id="flash-progress" max="1" value="0" hidden></progress>
+    <div class="actions"><button id="flash" class="primary">Nạp firmware</button></div>
+  </section>
+
   <section id="phone-panel" aria-labelledby="phone-title" hidden>
     <h2 id="phone-title">Điện thoại</h2>
     <p id="phone-text" role="status"></p>
@@ -70,7 +77,6 @@
     <div class="actions">
       <button id="install-driver" hidden>Cài driver</button>
       <button id="connect">Chọn cổng USB</button>
-      <a id="firmware-help" href="https://github.com/s1gnuh/esp32-call-gateway#firmware" target="_blank" rel="noopener" hidden>Cách nạp firmware</a>
     </div>
   </section>
 

@@ -6,8 +6,8 @@ tai nghe cắm vào máy tính, Windows 10/11 với Chrome hoặc Edge.
 1. Giải nén toàn bộ thư mục, rồi chạy Start.bat. Giữ cửa sổ đen mở trong lúc dùng.
 2. Bấm "Cài driver" nếu trang báo thiếu, rồi bấm Yes khi Windows hỏi quyền quản trị.
 3. Bấm "Chọn cổng USB" và chọn cổng CP210x. Cho phép trang dùng micro.
-4. ESP32 cần được nạp firmware một lần. Cách nạp:
-   https://github.com/s1gnuh/esp32-call-gateway#firmware
+4. Nếu ESP32 chưa có firmware, mục "Nạp firmware" sẽ hiện ra. Bấm nút nạp rồi nhấn giữ
+   nút BOOT trên board cho đến khi thanh tiến trình chạy. Chỉ cần làm một lần.
 5. Trên iPhone, mở Cài đặt > Bluetooth và để nguyên màn hình đó. Khi máy hiện
    ra trong mục Điện thoại của app, bấm vào đó, so mã rồi chọn Ghép đôi trên iPhone.
    Máy đã ghép luôn có trong danh sách: bấm vào là chuyển sang máy đó.

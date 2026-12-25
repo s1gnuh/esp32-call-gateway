@@ -103,12 +103,13 @@ try {
   assert.equal(await page.evaluate(() => fake.baud), 921600);
   await until(() => document.getElementById('mic').options.length > 1);
 
-  // A board with an older firmware is told how to get the new one.
+  // The firmware section is there only for a board that needs it.
+  assert.equal(await page.$eval('#firmware-panel', (e) => e.hidden), true);
   await page.evaluate(() => fake.set({ bonds: undefined, fw: '0.2.0' }));
-  await until(() => !document.getElementById('firmware-help').hidden);
+  await until(() => !document.getElementById('firmware-panel').hidden);
   await shot('13-old-firmware');
   await page.evaluate((fw) => fake.set({ bonds: [], fw }), FW);
-  await until(() => document.getElementById('firmware-help').hidden);
+  await until(() => document.getElementById('firmware-panel').hidden);
 
   // Phones nearby appear without a click. Pick one, have it refused once, then accepted.
   const names = () => page.$$eval('#phones .phone', (b) => b.map((e) => e.firstChild.textContent));
