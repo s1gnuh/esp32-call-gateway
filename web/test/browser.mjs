@@ -88,7 +88,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.setViewport({ width: 1100, height: 860 });
+  await page.setViewport({ width: 900, height: 1250 });
   await page.evaluateOnNewDocument(`${proto};window.proto=proto;(${fakeEsp32})('${FW}')`);
   await page.goto(url);
   const text = (id) => page.$eval('#' + id, (e) => (e.hidden ? null : e.textContent));
@@ -99,17 +99,16 @@ try {
   if (!hosted) await until(() => !document.getElementById('install-driver').hidden);
   await shot('1-driver');
   await page.click('#connect');
-  await until(() => document.getElementById('step-firmware').classList.contains('done'));
+  await until((fw) => document.getElementById('usb-text').textContent.includes(`firmware ${fw}`), FW);
   assert.equal(await page.evaluate(() => fake.baud), 921600);
-  await until(() => document.getElementById('setup').hidden); // the board already has the firmware
   await until(() => document.getElementById('mic').options.length > 1);
 
-  // An older firmware without the phone list brings the step back.
+  // A board with an older firmware is told how to get the new one.
   await page.evaluate(() => fake.set({ bonds: undefined, fw: '0.2.0' }));
-  await until(() => !document.getElementById('step-firmware').hidden && !document.getElementById('flash').disabled);
+  await until(() => !document.getElementById('firmware-help').hidden);
   await shot('13-old-firmware');
   await page.evaluate((fw) => fake.set({ bonds: [], fw }), FW);
-  await until(() => document.getElementById('setup').hidden);
+  await until(() => document.getElementById('firmware-help').hidden);
 
   // Phones nearby appear without a click. Pick one, have it refused once, then accepted.
   const names = () => page.$$eval('#phones .phone', (b) => b.map((e) => e.firstChild.textContent));
@@ -159,8 +158,7 @@ try {
     await b.click({ delay: hold });
   };
   await key('0', 700);
-  for (const k of '849') await key(k);
-  await page.keyboard.type('05');
+  for (const k of '84905') await key(k);
   await page.click('#erase');
   for (const k of '01230') await key(k);
   assert.equal(await page.$eval('#number', (e) => e.value), '+849001230');
@@ -168,35 +166,20 @@ try {
   await page.click('#call');
   await until(() => fake.commands.includes('dial +849001230'));
   await page.evaluate(() => fake.set({ call: 1 }));
-  await until(() => document.getElementById('call-row').hidden && document.getElementById('dial').hidden);
-  await page.click('#keys');
-  await until(() => !document.getElementById('keypad').closest('[hidden]'));
+  await until(() => document.getElementById('call').hidden);
   assert.ok(await page.$$eval('#phones button', (b) => b.every((e) => e.disabled))); // no switching during a call
   await key('5');
   await until(() => fake.commands.includes('dtmf 5'));
-  await page.keyboard.press('7'); // the computer's keyboard sends tones too
-  await until(() => fake.commands.includes('dtmf 7'));
-  assert.equal(await page.$eval('#sent', (e) => e.value), '57');
   assert.equal(await page.$eval('#number', (e) => e.value), '');
-  await shot('11-call-keypad');
-  assert.ok(await page.$eval('#hangup', (e) => e.getBoundingClientRect().bottom <= innerHeight)); // always in reach
-  await page.click('#keys-hide');
-  await until(() => !document.getElementById('tools').hidden);
   await page.evaluate(() => fake.set({ call: 0 }));
 
   await page.evaluate(() => fake.set({ setup: 1, number: '+84901234567' }));
   await until(() => !document.getElementById('answer').hidden);
   assert.equal(await text('rec'), null);
-  assert.equal(await text('hangup-text'), 'Từ chối');
-  await shot('12-ringing');
   await page.click('#answer');
   await until(() => !document.getElementById('rec').hidden);
   await new Promise((r) => setTimeout(r, 7000));
-  assert.ok(await page.$eval('#wave', (c) => c.getContext('2d').getImageData(c.width - 4, c.height / 2 - 10, 1, 1).data[3] > 0)); // the caller is drawn
   await shot('2-call');
-  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  await shot('5-call-dark');
-  await page.emulateMediaFeatures([]);
   await page.click('#hangup');
   await until(() => document.querySelectorAll('#recordings li').length === 1);
 
@@ -208,9 +191,6 @@ try {
   await page.evaluate(() => fake.unplug());
   await until(() => document.querySelectorAll('#recordings li').length === 2);
   await shot('3-recordings');
-  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  await shot('6-dark');
-  await page.emulateMediaFeatures([]);
 
   await page.click('#recordings li:last-child button'); // play the first call
   await until(() => document.querySelector('#recordings audio')?.readyState >= 1);
@@ -245,7 +225,6 @@ try {
   assert.deepEqual(errors, []);
 
   await page.setViewport({ width: 390, height: 1400 });
-  await page.evaluate(() => scrollTo(0, 0));
   await shot('4-narrow');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 

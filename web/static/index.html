@@ -10,16 +10,6 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<!-- Icons: Lucide, ISC License, https://lucide.dev/license -->
-<svg hidden>
-  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384" /></symbol>
-  <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M12 19v3" /><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" /><path d="M16.95 16.95A7 7 0 0 1 5 12v-2" /><path d="M18.89 13.23A7 7 0 0 0 19 12v-2" /><path d="m2 2 20 20" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12" /></symbol>
-  <symbol id="i-keys" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1" /><circle cx="19" cy="5" r="1" /><circle cx="5" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /><circle cx="12" cy="19" r="1" /><circle cx="19" cy="19" r="1" /><circle cx="5" cy="19" r="1" /></symbol>
-  <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="12" r="10" /></symbol>
-  <symbol id="i-to-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2" ry="2" /><path d="M12 18h.01" /></symbol>
-  <symbol id="i-to-pc" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></symbol>
-  <symbol id="i-erase" viewBox="0 0 24 24"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" /><path d="m12 9 6 6" /><path d="m18 9-6 6" /></symbol>
-</svg>
 <header>
   <h1>Ghi âm cuộc gọi</h1>
   <p id="summary" role="status">Đang khởi động…</p>
@@ -32,61 +22,35 @@
   </div>
   <p id="alert" class="alert" role="alert" hidden></p>
 
-  <section id="call-panel" class="call empty" aria-labelledby="call-title">
+  <section class="call" aria-labelledby="call-title">
     <div class="call-head">
-      <span id="rec" class="rec" hidden>Đang ghi <b id="rec-time">0:00</b></span>
-      <h2 id="call-title">Chưa có điện thoại</h2>
-      <p id="call-sub">Kết nối ESP32 để bắt đầu.</p>
-    </div>
-
-    <figure id="wave-box" class="wave" hidden>
-      <canvas id="wave" aria-hidden="true"></canvas>
-      <figcaption><span>Đầu dây bên kia</span><span>Bạn</span></figcaption>
-    </figure>
-
-    <form id="dial" class="dial" hidden>
-      <input id="number" type="tel" inputmode="tel" placeholder="Nhập số" aria-label="Số điện thoại" autocomplete="off">
-      <output id="sent" class="sent" aria-label="Các phím đã bấm" hidden></output>
-      <div id="keypad" class="keypad" role="group" aria-label="Bàn phím số"></div>
-      <div id="call-row" class="call-row">
-        <button id="call" class="disc go" aria-label="Gọi"><svg aria-hidden="true"><use href="#i-phone"/></svg></button>
-        <button type="button" id="erase" class="disc bare" aria-label="Xóa số cuối, giữ để xóa hết"><svg aria-hidden="true"><use href="#i-erase"/></svg></button>
+      <div>
+        <h2 id="call-title">Chưa có cuộc gọi</h2>
+        <p id="call-sub">Kết nối ESP32 bên dưới để bắt đầu.</p>
       </div>
+      <span id="rec" class="rec" hidden>Đang ghi <b id="rec-time">0:00</b></span>
+    </div>
+
+    <div class="meters">
+      <label>Đầu dây bên kia <meter id="meter-caller" max="1" value="0"></meter></label>
+      <label>Micro của bạn <meter id="meter-mic" max="1" value="0"></meter></label>
+    </div>
+
+    <div class="actions">
+      <button id="answer" class="go" hidden>Nghe máy</button>
+      <button id="hangup" class="stop" hidden>Kết thúc</button>
+      <button id="take-audio" hidden>Chuyển âm thanh về máy tính</button>
+      <button id="mute" aria-pressed="false" hidden>Tắt micro</button>
+      <button id="record" hidden>Ghi âm</button>
+    </div>
+    <form id="dial" class="dial" hidden>
+      <div id="number-row" class="number">
+        <input id="number" type="tel" inputmode="tel" placeholder="Nhập số điện thoại" aria-label="Số điện thoại" autocomplete="off">
+        <button type="button" id="erase" class="quiet" aria-label="Xóa số cuối">⌫</button>
+      </div>
+      <div id="keypad" class="keypad" role="group" aria-label="Bảng bấm số"></div>
+      <button id="call" class="go">Gọi</button>
     </form>
-
-    <div id="tools" class="tools" hidden>
-      <button id="mute" aria-pressed="false"><i class="disc"><svg aria-hidden="true"><use href="#i-mic-off"/></svg></i>Tắt micro</button>
-      <button id="keys"><i class="disc"><svg aria-hidden="true"><use href="#i-keys"/></svg></i>Bàn phím</button>
-      <button id="record" aria-pressed="false"><i class="disc"><svg aria-hidden="true"><use href="#i-record"/></svg></i>Ghi âm</button>
-      <button id="give-audio"><i class="disc"><svg aria-hidden="true"><use href="#i-to-phone"/></svg></i>Sang iPhone</button>
-      <button id="take-audio"><i class="disc"><svg aria-hidden="true"><use href="#i-to-pc"/></svg></i>Sang máy tính</button>
-    </div>
-    <div id="answer-row" class="answer-row" hidden>
-      <button id="hangup"><i class="disc stop"><svg aria-hidden="true"><use href="#i-phone"/></svg></i><span id="hangup-text">Kết thúc</span></button>
-      <button id="keys-hide" hidden><i class="disc"><svg aria-hidden="true"><use href="#i-keys"/></svg></i>Ẩn bàn phím</button>
-      <button id="answer" hidden><i class="disc go"><svg aria-hidden="true"><use href="#i-phone"/></svg></i>Nghe máy</button>
-    </div>
-  </section>
-
-  <div class="side">
-  <section id="setup" aria-labelledby="setup-title">
-    <h2 id="setup-title">Thiết lập</h2>
-    <ol class="steps">
-      <li id="step-usb">
-        <h3>Cắm ESP32 vào máy tính</h3>
-        <p id="usb-text"></p>
-        <div class="actions">
-          <button id="install-driver" hidden>Cài driver</button>
-          <button id="connect">Chọn cổng USB</button>
-        </div>
-      </li>
-      <li id="step-firmware" hidden>
-        <h3>Cài firmware cho ESP32</h3>
-        <p id="firmware-text"></p>
-        <progress id="flash-progress" max="1" value="0" hidden></progress>
-        <div class="actions"><button id="flash">Cài firmware</button></div>
-      </li>
-    </ol>
   </section>
 
   <section id="phone-panel" aria-labelledby="phone-title" hidden>
@@ -100,10 +64,14 @@
     </div>
   </section>
 
-  <section aria-labelledby="list-title">
-    <h2 id="list-title">Bản ghi</h2>
-    <p id="empty">Chưa có bản ghi nào. Bản ghi được lưu trong trình duyệt này; hãy tải về những bản cần giữ lâu.</p>
-    <ul id="recordings" class="recordings"></ul>
+  <section aria-labelledby="setup-title">
+    <h2 id="setup-title">ESP32</h2>
+    <p id="usb-text"></p>
+    <div class="actions">
+      <button id="install-driver" hidden>Cài driver</button>
+      <button id="connect">Chọn cổng USB</button>
+      <a id="firmware-help" href="https://github.com/s1gnuh/esp32-call-gateway#firmware" target="_blank" rel="noopener" hidden>Cách nạp firmware</a>
+    </div>
   </section>
 
   <section aria-labelledby="headset-title">
@@ -116,17 +84,18 @@
     <p class="note">Hãy báo cho người ở đầu dây bên kia biết cuộc gọi được ghi âm.</p>
   </section>
 
+  <section aria-labelledby="list-title">
+    <h2 id="list-title">Bản ghi</h2>
+    <p id="empty">Chưa có bản ghi nào. Bản ghi được lưu trong trình duyệt này; hãy tải về những bản cần giữ lâu.</p>
+    <ul id="recordings" class="recordings"></ul>
+  </section>
+
   <details>
-    <summary>Kỹ thuật</summary>
-    <div id="reflash-row" class="reflash" hidden>
-      <span id="firmware-version"></span>
-      <button id="reflash">Cài lại firmware</button>
-    </div>
+    <summary>Nhật ký kỹ thuật</summary>
     <p id="stats" class="note"></p>
     <pre id="log" tabindex="0"></pre>
   </details>
   <p id="version" class="note"></p>
-  </div>
 </main>
 </body>
 </html>

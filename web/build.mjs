@@ -1,4 +1,4 @@
-// Builds dist/: the web app, the firmware images and the Windows helper.
+// Builds dist/: the web app, the firmware file and the Windows helper.
 import { build } from 'esbuild';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 
@@ -22,13 +22,16 @@ await build({
   legalComments: 'linked',
   define: { APP_VERSION: JSON.stringify(app) },
 });
-const parts = [];
+// One file for the whole flash from address 0, for esptool. Gaps read as erased flash.
+let image = Buffer.alloc(0);
 for (const line of (await readFile(fw + 'build/flash_args', 'utf8')).split('\n').slice(1).filter(Boolean)) {
   const [address, file] = line.split(' ');
-  const path = file.split('/').pop();
-  await cp(fw + 'build/' + file, `${dist}/app/firmware/${path}`);
-  parts.push({ path, address: Number(address) });
+  const part = await readFile(fw + 'build/' + file);
+  const end = Math.max(image.length, Number(address) + part.length);
+  image = Buffer.concat([image, Buffer.alloc(end - image.length, 0xff)]);
+  part.copy(image, Number(address));
 }
 const version = (await readFile(fw + 'CMakeLists.txt', 'utf8')).match(/PROJECT_VER "(.+?)"/)[1];
-await writeFile(dist + '/app/firmware/manifest.json', JSON.stringify({ version, parts }, null, 2));
+await writeFile(dist + '/app/firmware/esp32-call-gateway.bin', image);
+await writeFile(dist + '/app/firmware/manifest.json', JSON.stringify({ version }));
 await writeFile(dist + '/app/version.json', JSON.stringify({ version: app }));
