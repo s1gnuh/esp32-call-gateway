@@ -12,7 +12,7 @@
 <body>
 <header>
   <h1>Ghi âm cuộc gọi</h1>
-  <p id="summary" role="status">Đang khởi động…</p>
+  <p id="summary" class="summary" role="status">Đang khởi động…</p>
 </header>
 
 <main>
@@ -22,7 +22,7 @@
   </div>
   <p id="alert" class="alert" role="alert" hidden></p>
 
-  <section class="call" aria-labelledby="call-title">
+  <section id="call-panel" class="call" aria-labelledby="call-title">
     <div class="call-head">
       <div>
         <h2 id="call-title">Chưa có cuộc gọi</h2>
@@ -31,17 +31,17 @@
       <span id="rec" class="rec" hidden>Đang ghi <b id="rec-time">0:00</b></span>
     </div>
 
-    <div class="meters">
-      <label>Đầu dây bên kia <meter id="meter-caller" max="1" value="0"></meter></label>
-      <label>Micro của bạn <meter id="meter-mic" max="1" value="0"></meter></label>
-    </div>
+    <figure id="wave-box" class="wave" hidden>
+      <canvas id="wave" aria-hidden="true"></canvas>
+      <figcaption><span>Đầu dây bên kia</span><span>Bạn</span></figcaption>
+    </figure>
 
     <div class="actions">
-      <button id="answer" class="go" hidden>Nghe máy</button>
-      <button id="hangup" class="stop" hidden>Kết thúc</button>
-      <button id="take-audio" hidden>Chuyển âm thanh về máy tính</button>
-      <button id="mute" aria-pressed="false" hidden>Tắt micro</button>
-      <button id="record" hidden>Ghi âm</button>
+      <button id="answer" class="go ic ic-phone" hidden>Nghe máy</button>
+      <button id="hangup" class="stop ic ic-phone-down" hidden>Kết thúc</button>
+      <button id="take-audio" class="ic ic-headphones" hidden>Chuyển âm thanh về máy tính</button>
+      <button id="mute" class="ic ic-mic-off" aria-pressed="false" hidden>Tắt micro</button>
+      <button id="record" class="ic ic-record" hidden>Ghi âm</button>
     </div>
     <form id="dial" class="dial" hidden>
       <div id="number-row" class="number">
@@ -49,48 +49,53 @@
         <button type="button" id="erase" class="quiet" aria-label="Xóa số cuối">⌫</button>
       </div>
       <div id="keypad" class="keypad" role="group" aria-label="Bảng bấm số"></div>
-      <button id="call" class="go">Gọi</button>
+      <button id="call" class="go ic ic-phone">Gọi</button>
     </form>
   </section>
 
-  <section id="phone-panel" aria-labelledby="phone-title" hidden>
-    <h2 id="phone-title">Điện thoại</h2>
-    <p id="phone-text" role="status"></p>
-    <p id="pair-code" class="code" hidden></p>
+  <section id="phone-panel" class="card" aria-labelledby="phone-title" hidden>
+    <div class="finder">
+      <div id="radar" class="radar" aria-hidden="true"><div id="dots"></div></div>
+      <div>
+        <h2 id="phone-title">Điện thoại</h2>
+        <p id="phone-text" role="status"></p>
+        <p id="pair-code" class="code" hidden></p>
+      </div>
+    </div>
     <ul id="phones" class="phones" hidden></ul>
     <div class="actions">
-      <button id="scan" hidden>Tìm máy ở gần</button>
+      <button id="scan" class="ic ic-search" hidden>Tìm máy ở gần</button>
       <button id="pair" class="quiet" hidden>Ghép từ iPhone</button>
     </div>
   </section>
 
-  <section aria-labelledby="setup-title">
+  <section class="card" aria-labelledby="setup-title">
     <h2 id="setup-title">ESP32</h2>
     <p id="usb-text"></p>
     <div class="actions">
       <button id="install-driver" hidden>Cài driver</button>
-      <button id="connect">Chọn cổng USB</button>
+      <button id="connect" class="ic ic-usb">Chọn cổng USB</button>
     </div>
   </section>
 
-  <section id="firmware-panel" aria-labelledby="firmware-title" hidden>
+  <section id="firmware-panel" class="card" aria-labelledby="firmware-title" hidden>
     <h2 id="firmware-title">Nạp firmware</h2>
     <p id="firmware-text" role="status"></p>
-    <progress id="flash-progress" max="1" value="0" hidden></progress>
-    <div class="actions"><button id="flash">Nạp bản mới nhất</button></div>
+    <div id="flash-row" class="flash-row" hidden><progress id="flash-progress" max="1" aria-label="Tiến độ nạp"></progress><b id="flash-percent"></b></div>
+    <div class="actions"><button id="flash" class="ic ic-zap">Nạp bản mới nhất</button></div>
   </section>
 
-  <section aria-labelledby="headset-title">
+  <section class="card" aria-labelledby="headset-title">
     <h2 id="headset-title">Tai nghe</h2>
     <div class="fields">
       <label>Nghe qua <select id="speaker"></select></label>
       <label>Nói qua <select id="mic"></select></label>
     </div>
-    <label class="check"><input type="checkbox" id="auto" checked> Tự động ghi âm khi cuộc gọi được kết nối</label>
+    <label class="check"><input type="checkbox" role="switch" id="auto" checked> Tự động ghi âm khi cuộc gọi được kết nối</label>
     <p class="note">Hãy báo cho người ở đầu dây bên kia biết cuộc gọi được ghi âm.</p>
   </section>
 
-  <section aria-labelledby="list-title">
+  <section class="card" aria-labelledby="list-title">
     <h2 id="list-title">Bản ghi</h2>
     <p id="empty">Chưa có bản ghi nào. Bản ghi được lưu trong trình duyệt này; hãy tải về những bản cần giữ lâu.</p>
     <ul id="recordings" class="recordings"></ul>

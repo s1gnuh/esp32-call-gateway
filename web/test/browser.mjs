@@ -137,6 +137,8 @@ try {
   const before = await scans();
   await page.click('#scan');
   await until(() => document.getElementById('scan').disabled);
+  await new Promise((r) => setTimeout(r, 500));
+  await shot('14-scanning');
   await until(() => !document.getElementById('scan').disabled);
   assert.equal(await scans(), before + 1);
   assert.deepEqual(await names(), ['iPhone của An', 'iPhone cũ', 'Galaxy <b>S24</b>']);
@@ -173,6 +175,8 @@ try {
   await until(() => document.getElementById('call').hidden);
   assert.ok(await page.$$eval('#phones button', (b) => b.every((e) => e.disabled))); // no switching during a call
   await key('5');
+  await page.keyboard.press('7'); // the computer's keyboard sends tones too
+  await until(() => fake.commands.includes('dtmf 7'));
   await until(() => fake.commands.includes('dtmf 5'));
   assert.equal(await page.$eval('#number', (e) => e.value), '');
   await page.evaluate(() => fake.set({ call: 0 }));
@@ -180,10 +184,18 @@ try {
   await page.evaluate(() => fake.set({ setup: 1, number: '+84901234567' }));
   await until(() => !document.getElementById('answer').hidden);
   assert.equal(await text('rec'), null);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(await text('hangup'), 'Từ chối');
+  await shot('12-ringing');
   await page.click('#answer');
   await until(() => !document.getElementById('rec').hidden);
   await new Promise((r) => setTimeout(r, 7000));
+  assert.ok(await page.$eval('#wave', (c) => c.getContext('2d').getImageData(c.width - 4, c.height / 2 - 10, 1, 1).data[3] > 0)); // the caller is drawn
   await shot('2-call');
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+  await new Promise((r) => setTimeout(r, 500)); // colours change smoothly
+  await shot('5-call-dark');
+  await page.emulateMediaFeatures([]);
   await page.click('#hangup');
   await until(() => document.querySelectorAll('#recordings li').length === 1);
 
@@ -194,7 +206,12 @@ try {
   const mic = await page.evaluate(() => fake.mic);
   await page.evaluate(() => fake.unplug());
   await until(() => document.querySelectorAll('#recordings li').length === 2);
+  await new Promise((r) => setTimeout(r, 600));
   await shot('3-recordings');
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+  await new Promise((r) => setTimeout(r, 500)); // colours change smoothly
+  await shot('6-dark');
+  await page.emulateMediaFeatures([]);
 
   await page.click('#recordings li:last-child button'); // play the first call
   await until(() => document.querySelector('#recordings audio')?.readyState >= 1);

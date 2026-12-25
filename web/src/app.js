@@ -32,7 +32,13 @@ function show(id, visible) {
   $(id).hidden = !visible;
 }
 
-function alertUser(message) {
+let noticeTimer;
+
+// A notice is not a problem, so it looks calmer and leaves by itself.
+function alertUser(message, notice = false) {
+  clearTimeout(noticeTimer);
+  if (notice) noticeTimer = setTimeout(alertUser, 20000, '');
+  $('alert').classList.toggle('notice', notice);
   $('alert').textContent = message;
   show('alert', Boolean(message));
 }
@@ -205,6 +211,7 @@ const PHONE = 2; // Bluetooth major device class
 const SCAN_PAUSE = 10000; // between scans, so that a known phone can reconnect
 const nearby = new Map(); // address -> what the scans found so far
 let phonesShown = '';
+let phoneRows = new Set(); // the addresses in the list, to animate only new ones
 let bondsNamed = ''; // the paired phones whose names have been asked for
 let scanCount = 0;
 let scanEnded = 0;
@@ -234,6 +241,23 @@ function distance(rssi) {
   return !rssi ? '' : rssi > -60 ? 'Rất gần' : rssi > -75 ? 'Gần' : 'Ở xa';
 }
 
+// 1 next to the board, 0 at the edge of the radar, null when not heard. In steps, so that
+// a small change in signal does not redraw the list.
+function nearness(rssi) {
+  return rssi ? Math.min(1, Math.max(0, Math.round((rssi + 95) / 10) / 5)) : null;
+}
+
+// Distance comes from the signal. Bluetooth does not tell the direction, so that is only a fixed spread.
+function drawRadar(list) {
+  $('dots').replaceChildren(...list.filter((p) => p.near !== null).map((p) => {
+    const dot = document.createElement('i');
+    dot.className = [p.active && 'active', !phoneRows.has(p.address) && 'new'].filter(Boolean).join(' ');
+    dot.style.setProperty('--angle', `${(parseInt(p.address.slice(-4), 16) * 137) % 360}deg`);
+    dot.style.setProperty('--far', 1 - p.near * 0.55);
+    return dot;
+  }));
+}
+
 function startScan() {
   scanCount++;
   scanEnded = Date.now(); // until the board reports the real end
@@ -257,7 +281,7 @@ function phoneList() {
     const state = active ? 'Đang dùng'
       : linking && p.address === phone ? (p.bonded ? 'Đang chuyển…' : 'Đang chờ trả lời…')
       : [p.bonded && 'Đã ghép', distance(p.rssi)].filter(Boolean).join(' · ');
-    return { address: p.address, bonded: p.bonded, active, name: phoneName(p.address) || 'Điện thoại chưa rõ tên', state };
+    return { address: p.address, bonded: p.bonded, active, name: phoneName(p.address) || 'Điện thoại chưa rõ tên', state, near: active ? 1 : nearness(p.rssi) };
   });
 }
 
@@ -267,8 +291,10 @@ function renderPhones(locked) {
   const shown = JSON.stringify([list, locked]);
   if (shown === phonesShown) return list.length;
   phonesShown = shown;
+  drawRadar(list);
   $('phones').replaceChildren(...list.map((p) => {
     const row = document.createElement('li');
+    if (!phoneRows.has(p.address)) row.className = 'new';
     const button = document.createElement('button');
     const state = document.createElement('span');
     state.textContent = p.state;
@@ -289,6 +315,7 @@ function renderPhones(locked) {
     }
     return row;
   }));
+  phoneRows = new Set(list.map((p) => p.address));
   return list.length;
 }
 
@@ -304,7 +331,7 @@ function forgetPhone(p) {
   localStorage.removeItem(`phone-${p.address}`);
   nearby.delete(p.address);
   gateway.command(`forget ${p.address}`);
-  alertUser(`ESP32 đã quên ${p.name}. Muốn ghép lại máy này, trước hết hãy vào Cài đặt > Bluetooth trên máy đó, chọn "ESP32 Call Gateway" rồi "Quên thiết bị này".`);
+  alertUser(`ESP32 đã quên ${p.name}. Muốn ghép lại máy này, trước hết hãy vào Cài đặt > Bluetooth trên máy đó, chọn "ESP32 Call Gateway" rồi "Quên thiết bị này".`, true);
 }
 
 /* ---- audio ---- */
@@ -380,14 +407,18 @@ function onStatus(next) {
   render();
 }
 
+let recordingRows = new Set();
+
 async function renderRecordings() {
   const calls = await store.list();
   show('empty', !calls.length);
   $('recordings').replaceChildren(...calls.map(recordingRow));
+  recordingRows = new Set(calls.map((c) => c.id));
 }
 
 function recordingRow(call) {
   const row = document.createElement('li');
+  if (!recordingRows.has(call.id)) row.className = 'new';
   const who = document.createElement('div');
   who.className = 'who';
   const when = new Date(call.id);
@@ -452,17 +483,21 @@ function render() {
     : status.call ? 'Âm thanh đang ở trên iPhone.'
     : status.setup ? ''
     : 'Bấm số để gọi, hoặc gọi và nhận trên điện thoại như bình thường.';
+  $('call-panel').dataset.state = status?.setup === 1 && phone ? 'ringing' : recorder ? 'recording' : inCall ? 'call' : phone ? 'ready' : 'off';
+  document.body.dataset.link = phone ? 'phone' : ready ? 'board' : 'off';
   $('call-title').textContent = title;
   $('call-sub').textContent = sub;
   $('summary').textContent = phone ? 'Điện thoại đã kết nối qua ESP32.' : ready ? 'ESP32 đã sẵn sàng.' : open ? 'Đã mở cổng USB.' : 'Chưa kết nối ESP32.';
   show('answer', phone && status.setup === 1);
   show('hangup', inCall);
+  $('hangup').textContent = status?.setup === 1 ? 'Từ chối' : 'Kết thúc';
   show('take-audio', phone && status.call && !status.rate);
   show('mute', inCall && status.rate);
   $('mute').setAttribute('aria-pressed', muted);
   $('mute').textContent = muted ? 'Bật micro' : 'Tắt micro';
   show('record', phone && status.rate);
   $('record').textContent = recorder ? 'Dừng ghi' : 'Ghi âm';
+  show('wave-box', inCall && status.rate);
   show('dial', phone && (!inCall || status.call)); // during a call the keys send tones
   show('number-row', !inCall);
   show('call', !inCall);
@@ -501,6 +536,8 @@ function render() {
   const linking = Boolean(canPick && status.linking);
   const found = canPick ? renderPhones(linking || inCall || Boolean(status.rate)) : 0;
   const coded = Boolean(ready && status.code >= 0);
+  $('radar').classList.toggle('scanning', Boolean(status?.scanning || linking));
+  $('radar').classList.toggle('linked', phone && !linking);
   show('phones', found);
   show('pair-code', coded);
   if (coded) $('pair-code').textContent = String(status.code).padStart(6, '0');
@@ -559,12 +596,16 @@ $('flash').addEventListener('click', () => run('flash', async () => {
   const port = gateway.port;
   await gateway.close();
   status = null;
-  show('flash-progress', true);
-  $('flash-progress').value = 0;
+  show('flash-row', true);
+  $('flash-progress').removeAttribute('value'); // moving, without an amount, until writing starts
+  $('flash-percent').textContent = '';
   try {
     await flash(port, firmware, {
       onStep: (text) => ($('firmware-text').textContent = text),
-      onProgress: (p) => ($('flash-progress').value = p),
+      onProgress: (p) => {
+        $('flash-progress').value = p;
+        $('flash-percent').textContent = `${Math.round(p * 100)}%`;
+      },
       onLog: log,
     });
   } catch (e) {
@@ -572,7 +613,7 @@ $('flash').addEventListener('click', () => run('flash', async () => {
     await openGateway(port).catch(() => {}); // ready for another try
     throw e;
   } finally {
-    show('flash-progress', false);
+    show('flash-row', false);
   }
   await openGateway(port);
   if (noFirmware) throw new Error('Đã nạp firmware nhưng ESP32 chưa phản hồi. Hãy bấm nút EN/RST trên board, hoặc rút cáp ra cắm lại.');
@@ -615,19 +656,58 @@ $('dial').addEventListener('submit', (e) => {
 $('erase').addEventListener('click', () => ($('number').value = $('number').value.slice(0, -1)));
 
 const LETTERS = { 2: 'ABC', 3: 'DEF', 4: 'GHI', 5: 'JKL', 6: 'MNO', 7: 'PQRS', 8: 'TUV', 9: 'WXYZ', 0: '+' };
-for (const key of '123456789*0#') {
+const KEYS = '123456789*0#';
+const TONES = [[697, 770, 852, 941], [1209, 1336, 1477]]; // DTMF rows and columns
+const keyButtons = new Map();
+let toneCtx = null;
+
+function beep(key) {
+  if (!toneCtx) {
+    toneCtx = new AudioContext();
+    if ($('speaker').value) toneCtx.setSinkId($('speaker').value).catch(() => {});
+  }
+  const at = KEYS.indexOf(key);
+  const now = toneCtx.currentTime;
+  const gain = new GainNode(toneCtx, { gain: 0.05 });
+  gain.gain.setTargetAtTime(0, now + 0.1, 0.01); // a soft end, without a click
+  gain.connect(toneCtx.destination);
+  for (const frequency of [TONES[0][Math.floor(at / 3)], TONES[1][at % 3]]) {
+    const tone = new OscillatorNode(toneCtx, { frequency });
+    tone.connect(gain);
+    tone.start(now);
+    tone.stop(now + 0.2);
+  }
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+function pressKey(key) {
+  beep(key);
+  if (!calm.matches) {
+    keyButtons.get(key).animate([{ opacity: 0.45, scale: 0.4 }, { opacity: 0, scale: 1.5 }], { duration: 450, easing: 'ease-out', pseudoElement: '::after' });
+  }
+  if (status?.call) gateway.command(`dtmf ${key}`);
+  else $('number').value += key;
+}
+
+for (const key of KEYS) {
   const b = document.createElement('button');
   const small = document.createElement('small');
   small.textContent = LETTERS[key] ?? '';
   b.type = 'button';
   b.append(key, small);
-  b.addEventListener('click', () => {
-    if (status?.call) gateway.command(`dtmf ${key}`);
-    else $('number').value += key;
-  });
+  b.addEventListener('click', () => pressKey(key));
+  keyButtons.set(key, b);
   if (key === '0') holdForPlus(b);
   $('keypad').append(b);
 }
+
+// The computer's own keyboard works too, wherever the focus is.
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || $('dial').hidden || e.target.matches('input, select')) return;
+  if (keyButtons.has(e.key)) pressKey(e.key);
+  else if (e.key === 'Backspace' && !status?.call) $('erase').click();
+});
 
 // Holding 0 turns it into "+", as on a phone.
 function holdForPlus(button) {
@@ -647,6 +727,8 @@ function holdForPlus(button) {
 for (const id of ['mic', 'speaker']) {
   $(id).addEventListener('change', async () => {
     localStorage.setItem(id, $(id).value);
+    toneCtx?.close(); // the next key press opens the chosen device
+    toneCtx = null;
     if (headset.running) {
       await headset.stop();
       await startHeadset();
@@ -654,9 +736,40 @@ for (const id of ['mic', 'speaker']) {
   });
 }
 
+/* ---- live sound ---- */
+
+const wave = []; // newest last: [caller, mic]
+
+function drawWave() {
+  if ($('wave-box').hidden) return void (wave.length = 0);
+  const canvas = $('wave');
+  const step = 6;
+  const { clientWidth: width, clientHeight: height } = canvas;
+  const scale = devicePixelRatio;
+  canvas.width = width * scale; // also clears it
+  canvas.height = height * scale;
+  wave.push([levels.caller, muted ? 0 : levels.mic]);
+  while (wave.length > width / step) wave.shift();
+  const g = canvas.getContext('2d');
+  g.scale(scale, scale);
+  const colors = [...document.querySelectorAll('.wave figcaption span')].map((e) => getComputedStyle(e, '::before').backgroundColor);
+  const middle = height / 2;
+  wave.forEach((pair, i) => {
+    const x = width - (wave.length - i) * step;
+    g.globalAlpha = 0.25 + 0.75 * (i / wave.length); // older sound fades
+    pair.forEach((level, side) => {
+      const size = 2 + Math.sqrt(level) * (middle - 4); // square root: quiet speech stays visible
+      g.fillStyle = colors[side];
+      g.beginPath();
+      g.roundRect(x, side ? middle + 1 : middle - 1 - size, 4, size, 2);
+      g.fill();
+    });
+  });
+}
+
 setInterval(() => {
-  $('meter-caller').value = levels.caller;
-  $('meter-mic').value = levels.mic;
+  drawWave();
+  $('call-panel').style.setProperty('--level', Math.sqrt(Math.max(levels.caller, levels.mic)).toFixed(2));
   levels.caller *= 0.6;
   levels.mic *= 0.6;
   if (recorder) $('rec-time').textContent = clock(recorder.seconds);
