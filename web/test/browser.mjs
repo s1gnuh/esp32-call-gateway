@@ -97,6 +97,7 @@ try {
 
   const hosted = new URL(url).hostname !== 'localhost'; // no local helper, as on the web site
   if (!hosted) await until(() => !document.getElementById('install-driver').hidden);
+  await until(() => document.getElementById('summary').textContent === 'Chưa kết nối ESP32.'); // started, nothing moves any more
   await shot('1-driver');
   await page.click('#connect');
   await until((fw) => document.getElementById('usb-text').textContent.includes(`firmware ${fw}`), FW);

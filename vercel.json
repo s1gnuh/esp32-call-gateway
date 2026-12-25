@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd web && npm ci",
+  "buildCommand": "cd web && npm run build",
+  "outputDirectory": "web/dist/app",
+  "rewrites": [
+    { "source": "/firmware/:file", "destination": "https://s1gnuh.github.io/esp32-call-gateway/firmware/:file" }
+  ]
+}

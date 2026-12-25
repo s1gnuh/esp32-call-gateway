@@ -23,7 +23,7 @@ Tests: `npm test` in `web/`. `node test/browser.mjs <url> <screenshot dir>` driv
 `node test/update.mjs <pwsh> <screenshot dir>` updates an installed copy from a zip. Raise `version` in `web/package.json` for every release, or the app will not offer it.
 The frame format is described in `firmware/main/proto.h`.
 
-A push to `main` builds, tests and publishes everything (`.github/workflows/release.yml`). Raise `PROJECT_VER` in `firmware/CMakeLists.txt` whenever the firmware changes.
+A push to `main` builds, tests and publishes everything (`.github/workflows/release.yml`). Vercel also deploys each push; it builds only the web app and takes the firmware from GitHub Pages (`vercel.json`). Raise `PROJECT_VER` in `firmware/CMakeLists.txt` whenever the firmware changes.
 
 ## Contributors
 
