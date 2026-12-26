@@ -6,7 +6,7 @@ Nghe, gọi và ghi âm cuộc gọi điện thoại trên máy tính. ESP32 đ�
 
 **Mở app:** [GitHub Pages](https://s1gnuh.github.io/esp32-call-gateway/) hoặc [Vercel](https://esp32-call-gateway.vercel.app/) (Chrome hoặc Edge trên máy tính)
 
-> **Trạng thái:** đang thử nghiệm. Giao diện, giao thức và việc nạp firmware đã được kiểm thử bằng mô phỏng. Việc nạp firmware, ghép đôi, âm thanh cuộc gọi và quay số chưa được xác nhận trên phần cứng thật.
+> **Trạng thái:** đang thử nghiệm. Giao diện, giao thức và việc nạp firmware đã được kiểm thử bằng mô phỏng. Trên phần cứng thật, việc nạp firmware và ghép đôi đã chạy được; âm thanh cuộc gọi, bản ghi, lọc tiếng ồn và quay số chưa được xác nhận.
 
 <p>
   <img src="docs/images/man-hinh-chinh.png" alt="Bàn phím gọi và danh sách điện thoại" width="400">
@@ -33,6 +33,7 @@ Nghe, gọi và ghi âm cuộc gọi điện thoại trên máy tính. ESP32 đ�
 - **Cuộc gọi:** nghe, từ chối, kết thúc, quay số, bấm phím DTMF, dùng được cả bàn phím máy tính.
 - **Âm thanh:** nói và nghe bằng tai nghe cắm vào máy tính, kéo âm thanh về máy tính khi nó đang ở điện thoại.
 - **Ghi âm:** tự động hoặc bấm tay, xuất tệp WAV mono 16 kHz có tiếng của cả hai bên.
+- **Lọc tiếng ồn:** lọc tiếng quạt, xe cộ, gõ phím ở cả giọng khách và giọng người dùng, ngay trên máy tính. Bản gốc vẫn được giữ.
 - **Firmware:** nạp bản mới nhất cho ESP32 ngay trên trang, không cần cài công cụ lập trình.
 - **Giao diện:** radar cường độ tín hiệu, sóng âm trực tiếp, chế độ sáng và tối.
 
@@ -77,6 +78,17 @@ Sau đó bạn gọi từ bàn phím trên trang, hoặc gọi và nhận trên 
 - Chỉ ghi được khi âm thanh cuộc gọi đang đi qua máy tính.
 - Bản ghi nằm trong mục **Bản ghi**: nghe lại, tải về hoặc xóa.
 - Bản ghi được lưu trong trình duyệt và **riêng cho từng địa chỉ web**. Xóa dữ liệu trình duyệt sẽ mất bản ghi, nên hãy tải về những bản cần giữ.
+
+### Lọc tiếng ồn
+
+Công tắc **Lọc tiếng ồn xung quanh** trong mục **Tai nghe** bật sẵn. Khi bật:
+
+- Tai nghe phát giọng khách đã lọc, và đầu dây bên kia nghe giọng bạn đã lọc.
+- **Nghe lại** và **Tải về** dùng bản đã lọc (tên tệp tải về có đuôi `-da-loc`).
+
+Tắt công tắc để nghe hoặc tải bản gốc của cùng bản ghi. Mỗi bản ghi lưu cả hai bản, tốn khoảng 350 MB cho một giờ gọi.
+
+Bộ lọc là [RNNoise](https://github.com/xiph/rnnoise), chạy trong trình duyệt nên âm thanh không rời khỏi máy. Nó bỏ tiếng ồn, **không** bỏ được giọng người khác đang nói gần đó, và giảm rất ít tiếng ù trầm đều. Với văn phòng nhiều người gọi cùng lúc, nên dùng tai nghe có micro khử ồn đặt sát miệng.
 
 ### Nạp firmware
 
@@ -157,7 +169,7 @@ Chạy trong thư mục `web/`. Các kiểm thử trình duyệt cần Google Ch
 
 | Lệnh | Kiểm tra |
 | --- | --- |
-| `npm test` | Giao thức (đối chiếu với bộ đọc C của firmware, cần `gcc`) và xử lý âm thanh |
+| `npm test` | Giao thức (đối chiếu với bộ đọc C của firmware, cần `gcc`), xử lý âm thanh và bộ lọc tiếng ồn |
 | `node test/browser.mjs <url> <thư mục ảnh>` | Toàn bộ giao diện với ESP32 giả lập |
 | `node test/offline.mjs <url>` | Nút nạp vẫn chạy khi mất máy chủ |
 | `node test/flash.mjs <url> <qemu-system-xtensa> <thư mục ảnh>` | Nạp firmware vào ESP32 giả lập bằng [QEMU của Espressif](https://github.com/espressif/qemu) |
@@ -184,7 +196,7 @@ Trang web đang mở sẽ tự tải bản mới khi không có việc gì đang
 
 ## Thành phần bên thứ ba
 
-[ESP-IDF](https://github.com/espressif/esp-idf) (Apache-2.0), [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0), [esbuild](https://github.com/evanw/esbuild) (MIT), biểu tượng [Lucide](https://lucide.dev/) (ISC).
+[ESP-IDF](https://github.com/espressif/esp-idf) (Apache-2.0), [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0), [esbuild](https://github.com/evanw/esbuild) (MIT), [RNNoise](https://github.com/xiph/rnnoise) (BSD-3-Clause) qua [rnnoise-wasm](https://github.com/jitsi/rnnoise-wasm) (Apache-2.0), biểu tượng [Lucide](https://lucide.dev/) (ISC).
 
 Dự án chưa kèm tệp `LICENSE`.
 

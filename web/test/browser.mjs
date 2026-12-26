@@ -221,13 +221,32 @@ try {
     return { channels: v.getUint16(22, true), sizeOk: v.byteLength === 44 + v.getUint32(40, true), seconds: audio.duration };
   });
   assert.ok(wav.channels === 1 && wav.sizeOk && wav.seconds > 6.5);
+
+  // The switch picks the version: filtered by default, the original when off.
+  const playing = async () => {
+    await page.click('#recordings li:last-child button');
+    await until(() => document.querySelector('#recordings audio')?.readyState >= 1);
+    return page.evaluate(async () => [...new Int16Array(await (await fetch(document.querySelector('#recordings audio').src)).arrayBuffer(), 44)].join());
+  };
+  assert.equal(await page.$eval('#denoise', (e) => e.checked && !e.disabled), true); // the filter loaded
+  const filtered = await page.evaluate(async () => (await (await fetch(document.querySelector('#recordings audio').src)).arrayBuffer()).byteLength);
+  assert.ok(filtered > 44 + 6.5 * 32000);
+  await page.$eval('#recordings audio', (a) => a.remove());
+  await page.click('#denoise');
+  const redrawn = () => until(() => !document.querySelector('#recordings audio') && !document.querySelector('#recordings li:last-child button').disabled);
+  await redrawn();
+  const original = await playing();
+  await page.click('#denoise');
+  await redrawn();
+  assert.notEqual(await playing(), original);
   await page.$eval('#recordings audio', (a) => a.remove());
 
   const results = await page.evaluate(async () => {
     const db = await new Promise((r) => { const q = indexedDB.open('call-gateway', 1); q.onsuccess = () => r(q.result); });
     const all = (n) => new Promise((r) => { const q = db.transaction(n).objectStore(n).getAll(); q.onsuccess = () => r(q.result); });
     const calls = await all('calls');
-    const chunks = await all('chunks');
+    const keys = await new Promise((r) => { const q = db.transaction('chunks').objectStore('chunks').getAllKeys(); q.onsuccess = () => r(q.result); });
+    const chunks = (await all('chunks')).filter((_, i) => keys[i][1] !== 'clean'); // the originals
     const flat = calls.map((c) => { const n = c.frames * 2; const out = []; while (out.length < n) out.push(...chunks.shift()); return out; });
     return calls.map((c, i) => {
       let cross = 0, l = 0, r = 0;
@@ -235,12 +254,12 @@ try {
         if (flat[i][k - 2] < 0 && flat[i][k] >= 0) cross++;
         l = Math.max(l, Math.abs(flat[i][k])); r = Math.max(r, Math.abs(flat[i][k + 1]));
       }
-      return { number: c.number, direction: c.direction, seconds: c.frames / 16000, hz: cross / (c.frames / 16000), l, r, exact: flat[i].length === c.frames * 2 };
+      return { number: c.number, direction: c.direction, seconds: c.frames / 16000, hz: cross / (c.frames / 16000), l, r, exact: flat[i].length === c.frames * 2, filtered: c.cleanFrames / c.frames };
     });
   });
   console.log(results, { mic, errors, commands: await page.evaluate(() => fake.commands) });
   for (const r of results) {
-    assert.ok(Math.abs(r.hz - 440) < 3 && r.l > 11000 && r.r > 500 && r.exact);
+    assert.ok(Math.abs(r.hz - 440) < 3 && r.l > 11000 && r.r > 500 && r.exact && r.filtered > 0.95);
   }
   assert.ok(results[0].seconds > 6.5 && results[0].number === '+84901234567' && results[0].direction === 'in');
   assert.deepEqual(errors, []);

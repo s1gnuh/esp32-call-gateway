@@ -8,6 +8,8 @@ const fw = here + '../firmware/';
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist + '/app/firmware', { recursive: true });
 await cp(here + 'static', dist + '/app', { recursive: true });
+const rnnoise = here + 'node_modules/@jitsi/rnnoise-wasm/';
+await cp(rnnoise + 'LICENSE', dist + '/app/rnnoise-wasm-LICENSE.txt');
 // Every deployment needs its own version: open pages reload when it changes.
 const app = process.env.APP_VERSION ?? process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? JSON.parse(await readFile(here + 'package.json', 'utf8')).version;
 // A new version gets new addresses, so browsers never mix old and new files.

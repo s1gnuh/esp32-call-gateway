@@ -1,7 +1,8 @@
 import { Gateway, PORT_FILTERS, USB_CHIPS } from './gateway.js';
 import { Headset } from './headset.js';
-import { Recorder, RecordingStore } from './recordings.js';
+import { Recorder, RecordingStore, hasClean } from './recordings.js';
 import { flash, loadFirmware } from './flasher.js';
+import { loadDenoiser } from './denoise.js';
 import { RATE, Upsampler, bytesToInt16, downsample2, int16ToBytes, peak } from './pcm.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +20,8 @@ let firmware = null; // the newest published images, as of when the page opened 
 let manualRecord = null; // true or false once the user has pressed the record button in this call
 let callStarted = 0;
 let upsampler = new Upsampler();
+let makeDenoiser = null; // set once the noise filter has loaded
+let filters = null; // one per voice, for as long as call audio is flowing
 const levels = { caller: 0, mic: 0 };
 
 // On its own web site the app has no local helper: it updates by reloading.
@@ -336,20 +339,45 @@ function forgetPhone(p) {
 
 /* ---- audio ---- */
 
+// The filter always runs, so that every recording has both versions. The switch only chooses
+// which one is heard, by you, by the other side and on playback.
+const filtering = () => $('denoise').checked;
+
+function newFilters() {
+  filters?.caller.destroy();
+  filters?.mic.destroy();
+  filters = makeDenoiser && status?.rate ? { caller: makeDenoiser(), mic: makeDenoiser() } : null;
+}
+
+async function startDenoiser() {
+  try {
+    makeDenoiser = await loadDenoiser();
+    if (status?.rate) newFilters();
+  } catch (e) {
+    log(String(e));
+    $('denoise').checked = false;
+    $('denoise').disabled = true;
+    $('denoise-note').textContent = 'Không tải được bộ lọc tiếng ồn. Cuộc gọi vẫn được ghi âm bình thường; hãy tải lại trang để thử lại.';
+  }
+}
+
 function onCaller({ rate, bytes }) {
   let samples = bytesToInt16(bytes);
   if (rate === 8000) samples = upsampler.process(samples);
   levels.caller = Math.max(levels.caller, peak(samples));
-  recorder?.addCaller(samples);
-  headset.play(samples);
+  const clean = filters?.caller.process(samples);
+  recorder?.addCaller(samples, clean);
+  headset.play(clean && filtering() ? clean : samples);
 }
 
 function onMic(samples) {
   if (!status?.rate) return;
   if (muted) samples = new Int16Array(samples.length);
   levels.mic = Math.max(levels.mic, peak(samples));
-  recorder?.addMic(samples);
-  gateway.sendMic(status.rate, int16ToBytes(status.rate === 8000 ? downsample2(samples) : samples));
+  const clean = filters?.mic.process(samples);
+  recorder?.addMic(samples, clean);
+  const sent = clean && filtering() ? clean : samples;
+  gateway.sendMic(status.rate, int16ToBytes(status.rate === 8000 ? downsample2(sent) : sent));
 }
 
 /* ---- recording ---- */
@@ -379,7 +407,10 @@ function onStatus(next) {
   if (next.setup === 1) callDirection = 'in';
   if (next.setup > 1) callDirection = 'out';
   if (next.call && !before?.call) callStarted = Date.now();
-  if (next.rate !== before?.rate) upsampler = new Upsampler();
+  if (next.rate !== before?.rate) {
+    upsampler = new Upsampler();
+    newFilters();
+  }
   if (!next.call && !next.setup) {
     manualRecord = null;
     muted = false;
@@ -440,15 +471,16 @@ function recordingRow(call) {
     b.disabled = true;
     const audio = document.createElement('audio');
     audio.controls = true;
-    audio.src = URL.createObjectURL(await store.wav(call));
+    audio.src = URL.createObjectURL(await store.wav(call, filtering()));
     row.append(audio);
     audio.play().catch(() => {});
   });
   button('Tải về', async () => {
     const link = document.createElement('a');
     const stamp = new Date(call.id - when.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    link.href = URL.createObjectURL(await store.wav(call));
-    link.download = `cuoc-goi-${stamp}${call.number ? '-' + call.number.replace(/[^\d+]/g, '') : ''}.wav`;
+    const clean = filtering() && hasClean(call);
+    link.href = URL.createObjectURL(await store.wav(call, clean));
+    link.download = `cuoc-goi-${stamp}${call.number ? '-' + call.number.replace(/[^\d+]/g, '') : ''}${clean ? '-da-loc' : ''}.wav`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   });
@@ -573,6 +605,7 @@ gateway.addEventListener('device', (e) => onDevice(e.detail));
 gateway.addEventListener('log', (e) => log(e.detail));
 gateway.addEventListener('lost', () => {
   status = null;
+  newFilters();
   updateRecording(); // saves the call so far
   render();
   if (busy !== 'flash') alertUser('Mất kết nối USB với ESP32. Hãy kiểm tra cáp.');
@@ -724,6 +757,11 @@ function holdForPlus(button) {
   for (const end of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(end, () => clearTimeout(timer));
   button.addEventListener('click', (e) => held && e.stopImmediatePropagation(), { capture: true });
 }
+$('denoise').addEventListener('change', () => {
+  localStorage.setItem('denoise', $('denoise').checked ? '1' : '0');
+  renderRecordings(); // players already open still hold the other version
+});
+
 for (const id of ['mic', 'speaker']) {
   $(id).addEventListener('change', async () => {
     localStorage.setItem(id, $(id).value);
@@ -783,6 +821,8 @@ window.addEventListener('beforeunload', (e) => {
 /* ---- start ---- */
 
 $('auto').checked = localStorage.getItem('auto') !== '0';
+$('denoise').checked = localStorage.getItem('denoise') !== '0';
+startDenoiser(); // not awaited: the app works while the filter loads
 await renderRecordings();
 $('version').textContent = `Phiên bản ${APP_VERSION}`;
 if (HOSTED) {
